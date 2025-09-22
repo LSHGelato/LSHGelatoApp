@@ -143,7 +143,8 @@ function render(string $title, string $body): void {
           <a href='".url_for("/ingredients")."'>Ingredients</a>
           <a href='".url_for("/po")."'>PO</a>
           <a href='".url_for("/recipes")."'>Recipes</a>
-          <a href='".url_for("/batches")."'>Batches</a>";
+          <a href='".url_for("/batches")."'>Batches</a>
+          ";
 
   if (!empty($_SESSION['user'])) {
     $role = (string)($_SESSION['user']['role'] ?? '');
@@ -159,6 +160,7 @@ function render(string $title, string $body): void {
     $nav .= " <a href='".url_for("/login")."'>Login</a>";
   }
 
+
   // optional build stamp (for admins only)
   $revHtml = '';
   if (!empty($_SESSION['user']) && (($_SESSION['user']['role'] ?? '') === 'admin')) {
@@ -173,10 +175,13 @@ function render(string $title, string $body): void {
   }
 
   echo "<!doctype html><meta charset='utf-8'><title>".h($title)."</title>"
-     . "<link rel='stylesheet' href='/assets/app.css'>"
-     . "<header><div><strong>LSH Gelato</strong></div><nav>{$nav}</nav></header><hr/>"
-     . $body
-     . $revHtml;
+     . "<link rel='stylesheet' href='/assets/app.css?v=20250922'>"
+     . "<header><div><strong>LSH Gelato</strong></div><nav>{$nav}</nav></header><hr/>"; 
+
+  require __DIR__ . '/partials/icons.svg.php';   // emit the hidden <svg> sprite once
+
+  echo $body;
+  echo $revHtml;
 }
 
 /**
@@ -242,4 +247,19 @@ function current_path(): string {
   $p = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
   $p = is_string($p) ? $p : '/';
   return $p === '' ? '/' : $p;
+}
+
+// --- SVG sprite loader: safe/no-fatal and only once per request ---
+function ui_include_icon_sprite_once(): void {
+  static $done = false;
+  if ($done) return;
+  $file = __DIR__ . '/partials/icons.svg.php'; // app/partials/icons.svg.php
+  if (is_file($file)) { include $file; }       // include (not require) to avoid fatal if missing
+  $done = true;
+}
+
+// Convenience: render an inline <svg><use href="#icon-name"/></svg>
+function svg_icon(string $name, string $class = 'icon'): string {
+  $name = preg_replace('~[^a-z0-9_.-]~i','',$name);
+  return '<svg class="'.h($class).'" aria-hidden="true" focusable="false"><use href="#icon-'.$name.'"></use></svg>';
 }

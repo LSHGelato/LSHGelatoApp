@@ -52,3 +52,50 @@ a.btn:hover { background:#f6f6f6 }
   justify-content: flex-end;
   margin-top: 4px;
 }
+
+/* --- Icon system --- */
+svg.icon{
+  width:18px;
+  height:18px;
+  display:inline-block;
+  /* Allow both stroke- and fill-based symbols to render */
+  stroke:currentColor;
+  fill:currentColor;            /* ← was fill:none; this makes filled shapes show up */
+  stroke-width:1.8;
+  stroke-linecap:round;
+  stroke-linejoin:round;
+  vertical-align:-2px;
+}
+
+a.icon-btn,
+button.icon-btn{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:.25rem;
+  padding:.2rem .25rem;
+  background:transparent;
+  border:1px solid transparent;
+  color:#111;                   /* a bit darker so strokes are obvious */
+  text-decoration:none;
+}
+
+a.icon-btn:hover,
+button.icon-btn:hover{
+  background:#f5f5f5;
+  border-color:#ddd;
+  color:#000;
+}
+
+/* Optional tints per action */
+.icon-btn.view { color:#1f6feb; }
+.icon-btn.edit { color:#8b5cf6; }
+.icon-btn.adjust { color: #9a6b00; }  /* tweak if you like */
+.icon-btn.danger { color:#b00020; }
+
+.icon-btn .sr-only{
+  position:absolute; width:1px; height:1px; padding:0; margin:-1px;
+  overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0;
+}
+
+td.nowrap { white-space: nowrap; }

@@ -62,8 +62,14 @@ foreach ($rows as $r) {
       <td class='right'>".number_format((float)$r['actual_mix_g'],3)."</td>
       <td class='right'>".number_format((float)($r['cogs_bwp'] ?? 0),2)."</td>
       <td>".($noteShort !== '' ? $noteShort : "<span class='muted'>—</span>")."</td>
-      <td><a href='".url_for("/batches/view?id=".(int)$r['id'])."'>View</a> &nbsp;|&nbsp;
-          <a href='".url_for("/batches/edit?id=".(int)$r['id'])."'>Edit</a></td>
+      <td class='nowrap'>
+        <a class='icon-btn view' href='".url_for("/batches/view?id=".(int)$r['id'])."' title='View'>
+          <svg class='icon'><use href='#i-view'></use></svg><span class='sr-only'>View</span>
+        </a>
+        <a class='icon-btn edit' href='".url_for("/batches/edit?id=".(int)$r['id'])."' title='Edit'>
+          <svg class='icon'><use href='#i-edit'></use></svg><span class='sr-only'>Edit</span>
+        </a>
+      </td>
     </tr>";
   }
   $tbl .= "</table>";
@@ -174,27 +180,32 @@ $router->get('/batches/view', function () {
     $packTable .= "<p class='small muted'>Some sizes have an RV weight of 0 — update this recipe version to populate totals.</p>";
   }
 
-  $hdr = "<h1>Batch #".(int)$B['id']." — ".h($B['recipe_name'])." v".(int)$B['version_no']."</h1>
-    <p>Date: ".h(date('Y-m-d H:i', strtotime($B['batch_date'])))."</p>
-    ".($B['churn_start_dt'] ? "<p>Churn start: ".h(date('Y-m-d H:i', strtotime($B['churn_start_dt'])))."</p>" : "")."
-    <p>Target mix: ".number_format((float)$B['target_mix_g'],3)." g • Actual mix: ".number_format((float)$B['actual_mix_g'],3)." g</p>
-    ".($B['residue_g']!==null ? "<p>Leftover/residue: ".number_format((float)$B['residue_g'],3)." g</p>" : "")."
-    <p>COGS (stored): ".number_format((float)($B['cogs_bwp'] ?? 0),2)." BWP</p>
-    <p><a href='".url_for("/batches/edit?id=".(int)$B['id'])."'>Edit batch</a></p>";
-
-    // Delete Batch button //
-    $tok = csrf_token();
+    // Build a small delete form (only for admins)
+    $tokDel = csrf_token();
+    $delForm = "
+      <form method='post' action='".url_for("/batches/delete")."'
+            onsubmit='return confirm(\"Delete this batch and undo its inventory deductions? This cannot be undone.\")'
+            style='display:inline-block;margin-left:.25rem'>
+        ".csrf_field($tokDel)."
+        <input type='hidden' name='id' value='".(int)$B['id']."'>
+        <button class='icon-btn danger' title='Delete batch'>
+          <svg class='icon'><use href='#i-delete'></use></svg><span class='sr-only'>Delete</span>
+        </button>
+      </form>
+    ";
     
-    if (role_is('admin')) {
-      $hdr .= "
-        <form method='post' action='".url_for("/batches/delete")."' 
-              onsubmit='return confirm(\"Delete this batch and undo its inventory deductions? This cannot be undone.\")'
-              style='margin: .5rem 0'>
-          ".csrf_field($tok)."
-          <input type='hidden' name='id' value='".(int)$B['id']."'>
-          <button class='danger'>Delete batch</button>
-        </form>";
-    }
+    $hdr = "<h1>Batch #".(int)$B['id']." — ".h($B['recipe_name'])." v".(int)$B['version_no']."</h1>
+      <p>Date: ".h(date('Y-m-d H:i', strtotime($B['batch_date'])))."</p>"
+      . ($B['churn_start_dt'] ? "<p>Churn start: ".h(date('Y-m-d H:i', strtotime($B['churn_start_dt'])))."</p>" : "")
+      . "<p>Target mix: ".number_format((float)$B['target_mix_g'],3)." g • Actual mix: ".number_format((float)$B['actual_mix_g'],3)." g</p>"
+      . ($B['residue_g']!==null ? "<p>Leftover/residue: ".number_format((float)$B['residue_g'],3)." g</p>" : "")
+      . "<p>COGS (stored): ".number_format((float)($B['cogs_bwp'] ?? 0),2)." BWP</p>
+      <div class='nowrap' style='margin:.5rem 0'>
+        <a class='icon-btn edit' href='".url_for("/batches/edit?id=".(int)$B['id'])."' title='Edit'>
+          <svg class='icon'><use href='#i-edit'></use></svg><span class='sr-only'>Edit</span>
+        </a>"
+      . (role_is('admin') ? $delForm : "")
+      . "</div>";
 
   $noteBlocks = '';
   if (trim((string)$B['rv_notes']) !== '') {
@@ -432,6 +443,7 @@ $router->post('/batches/save', function() {
   $bowlmix    = (float)($_POST['bowlmix'] ?? 0);
   $actual     = $bowlmix - $bowl;
   $deduct     = (int)($_POST['deduct'] ?? 1) ? 1 : 0;
+  $notes = trim((string)($_POST['notes'] ?? ''));
 
   $measured = array_map('floatval', $_POST['measured'] ?? []);
   $used     = $_POST['used'] ?? [];

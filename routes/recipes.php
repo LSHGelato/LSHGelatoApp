@@ -37,7 +37,11 @@ $router->get('/recipes', function () {
       }
       $links = implode(' &nbsp; ', $parts);
     }
-    $newv = role_is('admin') ? "<a href='".url_for("/recipes/newversion?recipe_id=".$rid)."'>New version</a>" : "";
+    $newv = role_is('admin')
+      ? "<a class='icon-btn new' href='".url_for("/recipes/newversion?recipe_id=".$rid)."' title='New version'>
+           <svg class='icon'><use href='#i-new'></use></svg><span class='sr-only'>New version</span>
+         </a>"
+      : "";
     $list .= "<tr>
       <td>".h($r['name'])."</td>
       <td>".h($r['style'])."</td>
@@ -315,7 +319,11 @@ $router->get('/recipes/view', function () {
       </p>
       <p class='small' style='margin:.25rem 0 0'><strong>Estimated total cost:</strong> ".number_format($total_cost,2)." BWP</p>
     </div>
-    <div><a class='btn' href='".url_for("/recipes/items?rv_id=".$rv_id)."'>Edit this version</a></div>
+    <div>
+      <a class='icon-btn edit' href='".url_for("/recipes/items?rv_id=".$rv_id)."' title='Edit'>
+        <svg class='icon'><use href='#i-edit'></use></svg><span class='sr-only'>Edit</span>
+      </a>
+    </div>
   </div>";
 
   // Ingredients table (includes per-line extended cost and the per-ingredient step note)
@@ -389,6 +397,41 @@ $router->get('/recipes/items', function() {
     if ((int)$r['choice_group'] === 0 || (int)$r['is_primary'] === 1) {
       $total_cost += $cost;
     }
+
+    // move up/down inline form (per choice_group)
+    $mvForm = "
+      <form method='post' action='".url_for("/recipes/items/move")."'
+            style='display:inline'>
+        ".csrf_field($tok)."
+        <input type='hidden' name='id' value='".(int)$r['id']."'>
+        <input type='hidden' name='rv_id' value='".(int)$rv_id."'>
+        <button class='icon-btn' name='dir' value='up' title='Move up'>
+          <svg class='icon'><use href='#i-up'></use></svg><span class='sr-only'>Up</span>
+        </button>
+        <button class='icon-btn' name='dir' value='down' title='Move down'>
+          <svg class='icon'><use href='#i-down'></use></svg><span class='sr-only'>Down</span>
+        </button>
+      </form>";
+
+    $editLink = "
+      <a class='icon-btn edit' href='".url_for("/recipes/items/edit?id=".(int)$r['id'])."' title='Edit'>
+        <svg class='icon'><use href='#i-edit'></use></svg><span class='sr-only'>Edit</span>
+      </a>";
+    
+    $delForm = "
+      <form method='post' action='".url_for("/recipes/items/delete")."'
+            style='display:inline'
+            onsubmit='return confirm(\"Remove this item?\")'>
+        ".csrf_field($tok)."
+        <input type='hidden' name='id' value='".(int)$r['id']."'>
+        <input type='hidden' name='rv_id' value='".(int)$rv_id."'>
+        <button class='icon-btn danger' title='Remove'>
+          <svg class='icon'><use href='#i-delete'></use></svg><span class='sr-only'>Remove</span>
+        </button>
+      </form>";
+    
+    $actionsHtml = "<span class='nowrap'>{$mvForm}{$editLink}{$delForm}</span>";
+
     $tbl .= "<tr>
       <td>".(int)$r['choice_group']."</td>
       <td>".h($r['name'])."</td>
@@ -397,15 +440,7 @@ $router->get('/recipes/items', function() {
       <td>".((int)$r['is_primary'] ? '✔' : '')."</td>
       <td class='right' title='@ ".number_format($per,4)." per ".h($r['unit_kind'])."'>".number_format($cost,2)."</td>
       <td>".h((string)$r['step_notes'])."</td>
-      <td>
-        <a href='".url_for("/recipes/items/edit?id=".(int)$r['id'])."'>Edit</a>
-        <form method='post' action='".url_for("/recipes/items/delete")."' style='display:inline' onsubmit='return confirm(\"Remove this item?\")'>
-          ".csrf_field($tok)."
-          <input type='hidden' name='id' value='".(int)$r['id']."'>
-          <input type='hidden' name='rv_id' value='".(int)$rv_id."'>
-          <button class='link danger'>Remove</button>
-        </form>
-      </td>
+      <td class='nowrap'>{$actionsHtml}</td>
     </tr>";
   }
   $tbl .= "</table>";
@@ -422,6 +457,20 @@ $router->get('/recipes/items', function() {
         ".csrf_field($tokBase)."
         <input type='hidden' name='rv_id' value='".(int)$rv_id."'>
         <button class='btn'>Add gelato base</button>
+      </form>";
+  }
+
+  // Make all choice_group 0 (or NULL) primary
+  $primary_btn = '';
+  if (role_is('admin')) {
+    $tokPrim = csrf_token();
+    $primary_btn = "
+      <form method='post' action='".url_for("/recipes/items/make-primary")."'
+            style='display:inline-block;margin-right:.5rem'
+            onsubmit='return confirm(\"Mark all base-group (choice group 0) ingredients as primary?\")'>
+        ".csrf_field($tokPrim)."
+        <input type='hidden' name='rv_id' value='".(int)$rv_id."'>
+        <button class='btn'>Make base group primary</button>
       </form>";
   }
 
@@ -479,7 +528,7 @@ $router->get('/recipes/items', function() {
               </p>
               ".($pkgForm.$renameForm)."
             </div>
-            <div>{$base_btn}{$batch_btn}</div>
+            <div>{$primary_btn}{$base_btn}{$batch_btn}</div>
           </div>";
 
   // ---------- Add ingredient (reordered; unit locked to g; default primary=yes) ----------
@@ -543,28 +592,40 @@ $router->get('/recipes/items', function() {
     $steps_html .= table_open();
     foreach ($rowsSteps as $s) {
       $moveForm = "
-        <form method='post' action='".url_for("/recipes/steps/move")."' style='display:inline'>
+        <form method='post' action='".url_for("/recipes/steps/move")."'
+              style='display:inline'>
           ".csrf_field($tokSteps)."
           <input type='hidden' name='id' value='".(int)$s['id']."'>
           <input type='hidden' name='rv_id' value='".(int)$rv_id."'>
-          <button class='link' name='dir' value='up'>&uarr;</button>
-          <button class='link' name='dir' value='down'>&darr;</button>
+          <button class='icon-btn' name='dir' value='up' title='Move up'>
+            <svg class='icon'><use href='#i-up'></use></svg><span class='sr-only'>Up</span>
+          </button>
+          <button class='icon-btn' name='dir' value='down' title='Move down'>
+            <svg class='icon'><use href='#i-down'></use></svg><span class='sr-only'>Down</span>
+          </button>
+        </form>";
+    
+      $actions = "
+        <a class='icon-btn edit' href='".url_for("/recipes/steps/edit?id=".(int)$s['id'])."' title='Edit'>
+          <svg class='icon'><use href='#i-edit'></use></svg><span class='sr-only'>Edit</span>
+        </a>
+        <form method='post' action='".url_for("/recipes/steps/delete")."'
+              style='display:inline'
+              onsubmit='return confirm(\"Delete this step?\")'>
+          ".csrf_field($tokSteps)."
+          <input type='hidden' name='id' value='".(int)$s['id']."'>
+          <input type='hidden' name='rv_id' value='".(int)$rv_id."'>
+          <button class='icon-btn danger' title='Delete'>
+            <svg class='icon'><use href='#i-delete'></use></svg><span class='sr-only'>Delete</span>
+          </button>
         </form>";
 
-      $actions = "
-        <a href='".url_for("/recipes/steps/edit?id=".(int)$s['id'])."'>Edit</a>
-        <form method='post' action='".url_for("/recipes/steps/delete")."' style='display:inline' onsubmit='return confirm(\"Delete this step?\")'>
-          ".csrf_field($tokSteps)."
-          <input type='hidden' name='id' value='".(int)$s['id']."'>
-          <input type='hidden' name='rv_id' value='".(int)$rv_id."'>
-          <button class='link danger'>Delete</button>
-        </form>";
+      $stepActionsHtml = "<span class='nowrap'>{$moveForm}{$actions}</span>";
 
       $steps_html .= "<tr>
         <td class='center' style='width:5rem'>".(int)$s['step_no']."</td>
         <td class='left'>".h($s['instruction'])."</td>
-        <td class='center' style='white-space:nowrap;width:6rem'>{$moveForm}</td>
-        <td class='center' style='white-space:nowrap;width:10rem'>{$actions}</td>
+        <td class='center' style='white-space:nowrap;width:6rem'>{$stepActionsHtml}</td>
       </tr>";
     }
     $steps_html .= "</table>";
@@ -572,7 +633,7 @@ $router->get('/recipes/items', function() {
     $steps_html .= "<p class='muted'>No steps yet.</p>";
   }
 
-  // ---------- Add step (matches table: step #, instruction, then controls) ----------
+  // ---------- Add step ----------
   $ns = $pdo->prepare("SELECT COALESCE(MAX(step_no),0)+1 FROM recipe_steps WHERE recipe_version_id=?");
   $ns->execute([$rv_id]);
   $next_no = (int)$ns->fetchColumn();
@@ -594,7 +655,7 @@ $router->get('/recipes/items', function() {
       </table>
     </form>";
 
-  // ---------- Insert from library (matches add-step layout) ----------
+  // ---------- Insert from library ----------
   $lib = $pdo->query("SELECT id,instruction FROM step_library ORDER BY usage_count DESC, id DESC LIMIT 200")->fetchAll();
   if ($lib) {
     $opts = "";
@@ -617,6 +678,32 @@ $router->get('/recipes/items', function() {
       </form>";
   }
 
+  // ---------- Clone steps from another version (RESTORED) ----------
+  $rv_opts = $pdo->query("
+    SELECT rv.id AS rv_id, r.name, rv.version_no, rv.version_label
+    FROM recipe_versions rv
+    JOIN recipes r ON r.id = rv.recipe_id
+    WHERE rv.id <> ".(int)$rv_id."
+    ORDER BY r.name, rv.version_no DESC
+    LIMIT 200
+  ")->fetchAll();
+
+  if ($rv_opts) {
+    $o = "";
+    foreach ($rv_opts as $vrow) {
+      $label = ($vrow['version_label'] ?? '') !== '' ? ' — '.h($vrow['version_label']) : '';
+      $o .= "<option value='".(int)$vrow['rv_id']."'>".h($vrow['name'])." v".(int)$vrow['version_no'].$label."</option>";
+    }
+    $tok_clone = csrf_token();
+    $steps_form .= "<h4>Clone steps from another version</h4>
+      <form method='post' action='".url_for("/recipes/steps/clone")."' class='row' onsubmit='return confirm(\"Append all steps from the selected version?\")'>
+        ".csrf_field($tok_clone)."
+        <input type='hidden' name='rv_id' value='".(int)$rv_id."'>
+        <div class='col' style='flex:2'><label>Source version <select name='from_rv_id'>{$o}</select></label></div>
+        <button>Clone steps</button>
+      </form>";
+  }
+
   // No bottom "Create batch…" link anymore
   render('Recipe Items', $hdr.$tbl.$form.$clone_ing_form.$steps_html.$steps_form);
 });
@@ -626,46 +713,119 @@ $router->get('/recipes/items/edit', function() {
   require_admin();
   global $pdo;
   $id = (int)($_GET['id'] ?? 0);
-  $st = $pdo->prepare('SELECT ri.*, i.name FROM recipe_items ri JOIN ingredients i ON i.id=ri.ingredient_id WHERE ri.id=?');
-  $st->execute([$id]); $ri = $st->fetch();
+
+  // Load the item
+  $st = $pdo->prepare('
+    SELECT ri.*, i.name AS ingredient_name
+    FROM recipe_items ri
+    JOIN ingredients i ON i.id=ri.ingredient_id
+    WHERE ri.id=?
+  ');
+  $st->execute([$id]); 
+  $ri = $st->fetch();
   if (!$ri) { http_response_code(404); render('Edit item','<p class="err">Not found</p>'); return; }
+
+  // Ingredient options
+  $ings = $pdo->query("SELECT id, name, unit_kind FROM ingredients WHERE is_active=1 ORDER BY name")->fetchAll();
+  $ingOpts = "";
+  foreach ($ings as $ing) {
+    $sel = ((int)$ing['id'] === (int)$ri['ingredient_id']) ? " selected" : "";
+    $ingOpts .= "<option value='".(int)$ing['id']."'{$sel}>".h($ing['name'])." (".h($ing['unit_kind']).")</option>";
+  }
+
   $tok = csrf_token();
-  $body = "<h1>Edit item — ".h($ri['name'])."</h1>
+  $body = "<h1>Edit item — ".h($ri['ingredient_name'])."</h1>
   <form method='post' action='".url_for("/recipes/items/update")."'>
     ".csrf_field($tok)."
     <input type='hidden' name='id' value='".(int)$ri['id']."'>
     <input type='hidden' name='rv_id' value='".(int)$ri['recipe_version_id']."'>
-    <label>Choice group <input type='number' name='choice_group' value='".(int)$ri['choice_group']."'></label>
-    <label>Qty <input type='number' step='0.001' name='qty' value='".number_format((float)$ri['qty'],3,'.','')."'></label>
+    
+    <label>Ingredient
+      <select name='ingredient_id' required>{$ingOpts}</select>
+    </label>
+
+    <label>Choice group
+      <input type='number' name='choice_group' value='".(int)$ri['choice_group']."'>
+    </label>
+
+    <label>Qty
+      <input type='number' step='0.001' name='qty' value='".number_format((float)$ri['qty'],3,'.','')."'>
+    </label>
+
     <label>Unit
-      <select name='unit_kind'><option ".($ri['unit_kind']=='g'?'selected':'').">g</option>
-                               <option ".($ri['unit_kind']=='ml'?'selected':'').">ml</option></select></label>
+      <select name='unit_kind'>
+        <option ".($ri['unit_kind']=='g'?'selected':'').">g</option>
+        <option ".($ri['unit_kind']=='ml'?'selected':'').">ml</option>
+      </select>
+    </label>
+
     <label>Primary?
-      <select name='is_primary'><option value='0' ".(!$ri['is_primary']?'selected':'').">No</option>
-                                 <option value='1' ".($ri['is_primary']?'selected':'').">Yes</option></select></label>
-    <label>Step notes <input name='step_notes' value='".h((string)$ri['step_notes'])."'></label>
+      <select name='is_primary'>
+        <option value='0' ".(!$ri['is_primary']?'selected':'').">No</option>
+        <option value='1' ".($ri['is_primary']?'selected':'').">Yes</option>
+      </select>
+    </label>
+
+    <label>Step notes
+      <input name='step_notes' value='".h((string)$ri['step_notes'])."'>
+    </label>
+
     <button>Save</button>
-  </form>";
+  </form>
+  <p class='small muted' style='margin-top:.5rem'>
+    Changing the ingredient keeps this row’s position and choice group.
+  </p>";
   render('Edit item', $body);
 });
 
 $router->post('/recipes/items/update', function() {
   require_admin();
-  post_only(); global $pdo;
-  $rv_id = (int)($_POST['rv_id'] ?? 0);
-  $stmt = $pdo->prepare("UPDATE recipe_items
-    SET choice_group=?, qty=?, unit_kind=?, is_primary=?, step_notes=?
-    WHERE id=?");
-  $stmt->execute([
-    (int)($_POST['choice_group'] ?? 0),
-    (float)($_POST['qty'] ?? 0),
-    $_POST['unit_kind'] ?? 'g',
-    (int)($_POST['is_primary'] ?? 0),
-    trim($_POST['step_notes'] ?? ''),
-    (int)$_POST['id']
-  ]);
-  header("Location: " . url_for("/recipes/items?rv_id=".$rv_id));
-  exit;
+  post_only(); 
+  global $pdo;
+
+  $rv_id        = (int)($_POST['rv_id'] ?? 0);
+  $id           = (int)($_POST['id'] ?? 0);
+  $ingredientId = (int)($_POST['ingredient_id'] ?? 0);
+  $choiceGroup  = (int)($_POST['choice_group'] ?? 0);
+  $qty          = (float)($_POST['qty'] ?? 0);
+  $unit         = ($_POST['unit_kind'] ?? 'g') === 'ml' ? 'ml' : 'g';
+  $isPrimary    = (int)($_POST['is_primary'] ?? 0);
+  $stepNotes    = trim($_POST['step_notes'] ?? '');
+
+  if ($rv_id<=0 || $id<=0) { render('Edit item','<p class="err">Bad request.</p>'); return; }
+  if ($ingredientId<=0)    { render('Edit item','<p class="err">Please choose an ingredient.</p>'); return; }
+  if ($qty<=0)             { render('Edit item','<p class="err">Quantity must be greater than zero.</p>'); return; }
+
+  try {
+    // Validate ingredient exists and is active
+    $chk = $pdo->prepare('SELECT 1 FROM ingredients WHERE id=? AND is_active=1');
+    $chk->execute([$ingredientId]);
+    if (!$chk->fetchColumn()) {
+      render('Edit item','<p class="err">Ingredient not found or inactive.</p>'); return;
+    }
+
+    $stmt = $pdo->prepare("
+      UPDATE recipe_items
+      SET ingredient_id=?, choice_group=?, qty=?, unit_kind=?, is_primary=?, step_notes=?
+      WHERE id=? AND recipe_version_id=?
+    ");
+    $stmt->execute([
+      $ingredientId,
+      $choiceGroup,
+      $qty,
+      $unit,
+      $isPrimary,
+      $stepNotes !== '' ? $stepNotes : null,
+      $id,
+      $rv_id
+    ]);
+
+    header('Location: ' . url_for('/recipes/items?rv_id='.$rv_id));
+    exit;
+
+  } catch (Throwable $e) {
+    render('Edit item', "<p class='err'>".h($e->getMessage())."</p>");
+  }
 });
 
 $router->post('/recipes/items/delete', function() {
@@ -722,6 +882,79 @@ $router->post('/recipes/items/add', function() {
   } catch (Throwable $e) {
     render('Add item error', "<p class='err'>".h($e->getMessage())."</p><p><a href='".url_for("/recipes/items?rv_id=".$rv_id)."'>Back</a></p>");
   }
+});
+
+/* ---------- Move ingredient up/down (per choice group) ---------- */
+$router->post('/recipes/items/move', function() {
+  require_admin();
+  post_only(); global $pdo;
+
+  $id = (int)($_POST['id'] ?? 0);
+  $rv_id = (int)($_POST['rv_id'] ?? 0);
+  $dir = ($_POST['dir'] ?? '') === 'up' ? 'up' : 'down';
+  if ($id<=0 || $rv_id<=0) { render('Move item','<p class="err">Bad request.</p>'); return; }
+
+  try {
+    $pdo->beginTransaction();
+
+    $cur = $pdo->prepare('SELECT choice_group, sort_order FROM recipe_items WHERE id=? AND recipe_version_id=? FOR UPDATE');
+    $cur->execute([$id, $rv_id]);
+    $row = $cur->fetch();
+    if (!$row) { throw new RuntimeException('Item not found.'); }
+
+    $cg   = (int)$row['choice_group'];
+    $sort = (int)$row['sort_order'];
+
+    if ($dir === 'up') {
+      $neighbor = $pdo->prepare('
+        SELECT id, sort_order FROM recipe_items
+        WHERE recipe_version_id=? AND choice_group=? AND sort_order < ?
+        ORDER BY sort_order DESC LIMIT 1 FOR UPDATE
+      ');
+      $neighbor->execute([$rv_id, $cg, $sort]);
+    } else {
+      $neighbor = $pdo->prepare('
+        SELECT id, sort_order FROM recipe_items
+        WHERE recipe_version_id=? AND choice_group=? AND sort_order > ?
+        ORDER BY sort_order ASC LIMIT 1 FOR UPDATE
+      ');
+      $neighbor->execute([$rv_id, $cg, $sort]);
+    }
+
+    $nb = $neighbor->fetch();
+    if ($nb) {
+      $nid = (int)$nb['id'];
+      $nso = (int)$nb['sort_order'];
+      $tmp = -1;
+
+      $pdo->prepare('UPDATE recipe_items SET sort_order=? WHERE id=?')->execute([$tmp, $id]);
+      $pdo->prepare('UPDATE recipe_items SET sort_order=? WHERE id=?')->execute([$sort, $nid]);
+      $pdo->prepare('UPDATE recipe_items SET sort_order=? WHERE id=?')->execute([$nso, $id]);
+    }
+
+    $pdo->commit();
+    header('Location: ' . url_for('/recipes/items?rv_id='.$rv_id)); exit;
+
+  } catch (Throwable $e) {
+    $pdo->rollBack(); render('Move item', "<p class='err'>".h($e->getMessage())."</p>");
+  }
+});
+
+/* ---------- Make base-group (cg 0) primary ---------- */
+$router->post('/recipes/items/make-primary', function() {
+  require_admin();
+  post_only(); global $pdo;
+
+  $rv_id = (int)($_POST['rv_id'] ?? 0);
+  if ($rv_id<=0) { render('Primary base','<p class="err">Bad request.</p>'); return; }
+
+  $pdo->prepare("
+    UPDATE recipe_items
+    SET is_primary = 1
+    WHERE recipe_version_id = ? AND (choice_group = 0 OR choice_group IS NULL)
+  ")->execute([$rv_id]);
+
+  header('Location: ' . url_for('/recipes/items?rv_id='.$rv_id));
 });
 
 /* ---------- Clone ingredients ---------- */
