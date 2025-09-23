@@ -37,40 +37,65 @@ $router->get('/ingredients', function() {
   $list .= "</tr>";
 
   foreach ($rows as $r) {
-    $actions = role_is('admin')
-      ? "<a href='".url_for("/ingredients/edit?id=".(int)$r['id'])."'>Edit</a>"
-        . " &nbsp;|&nbsp; "
-        . "<a href='".url_for("/inventory/adjust?id=".(int)$r['id'])."'>Adjust</a>"
-      : '';
+    $rid = (int)$r['id']; // <-- use id from the row  
+
+    $actions = '';
+    if (role_is('admin')) {
+      $actions =
+        "<a class='icon-btn edit' href='".url_for("/ingredients/edit?id=".$rid)."' title='Edit ingredient'>
+           <svg class='icon'><use href=\"#i-edit\"></use></svg><span class='sr-only'>Edit</span>
+         </a> &nbsp;" .
+        "<a class='icon-btn adjust' href='".url_for("/inventory/adjust?id=".$rid)."' title='Adjust inventory'>
+           <svg class='icon'><use href=\"#i-adjust\"></use></svg><span class='sr-only'>Adjust</span>
+         </a>";
+    }
+
     $list .= "<tr>"
            . "<td>".h($r['name'])."</td>"
            . "<td>".h($r['unit_kind'])."</td>"
            . "<td>".number_format((float)$r['qty_on_hand'],3)."</td>"
            . "<td>".number_format((float)$r['wac_bwp'],2)."</td>"
            . "<td>".number_format((float)$r['reorder_point'],3)."</td>"
-           . (role_is('admin') ? "<td>{$actions}</td>" : "")
+           . (role_is('admin') ? "<td class='nowrap'>{$actions}</td>" : "")
            . "</tr>";
-  }
+}
   $list .= "</table>";
 
   $form = "";
   if (role_is('admin')) {
     $tok = csrf_token();
     $form = "<h2>Add Ingredient</h2>
-      <form method='post' action='".url_for("/ingredients/create")."' class='row'>
+      <form method='post' action='".url_for("/ingredients/create")."'>
         ".csrf_field($tok)."
-        <div class='col'><label>Name <input name='name' required></label></div>
-        <div class='col'><label>Category <input name='category'></label></div>
-        <div class='col'><label>Unit
-            <select name='unit_kind'><option value='g'>g</option><option value='ml'>ml</option></select>
-        </label></div>
-        <div class='col'><label>Reorder point <input name='reorder_point' type='number' step='0.001' value='0'></label></div>
-        <div class='col'><label>Solids % <input name='solids_pct' type='number' step='0.001'></label></div>
-        <div class='col'><label>Fat % <input name='fat_pct' type='number' step='0.001'></label></div>
-        <div class='col'><label>Sugar % <input name='sugar_pct' type='number' step='0.001'></label></div>
-        <button>Add</button>
+        ".table_open()."
+        <tr>
+          <th class='left'>Name</th>
+          <th class='left'>Category</th>
+          <th>Unit</th>
+          <th class='right'>Reorder point</th>
+          <th class='right'>Solids %</th>
+          <th class='right'>Fat %</th>
+          <th class='right'>Sugar %</th>
+          <th>Action</th>
+        </tr>
+        <tr>
+          <td class='left'><input name='name' required placeholder='e.g., Strawberries'></td>
+          <td class='left'><input name='category' placeholder='e.g., Produce'></td>
+          <td>
+            <select name='unit_kind'>
+              <option value='g'>g</option>
+              <option value='ml'>ml</option>
+            </select>
+          </td>
+          <td class='right'><input name='reorder_point' type='number' step='0.001' value='0'></td>
+          <td class='right'><input name='solids_pct' type='number' step='0.001' placeholder=''></td>
+          <td class='right'><input name='fat_pct' type='number' step='0.001' placeholder=''></td>
+          <td class='right'><input name='sugar_pct' type='number' step='0.001' placeholder=''></td>
+          <td class='center'><button>Add</button></td>
+        </tr>
+        </table>
       </form>";
-  }
+ }
 
   render('Ingredients', "<h1>Ingredients</h1>{$nav}{$list}{$nav}{$form}");
 });
@@ -94,10 +119,13 @@ $router->get('/ingredients/edit', function() {
   $quick = "<aside style='margin:1rem 0;padding:.75rem;border:1px solid #ddd;border-radius:8px'>
               <p class='small muted' style='margin:.25rem 0'>Quick inventory</p>
               <p>On hand now: <strong>".number_format($on_hand,3)."</strong> ".h($ing['unit_kind'])."</p>
-              <p>
-                <a class='btn' href='".url_for("/inventory/adjust?id=".$id)."'>Adjust on hand</a>
-                &nbsp;
-                <a class='btn' href='".url_for("/inventory/history?id=".$id)."'>View history</a>
+              <p class='nowrap' style='margin-top:.5rem'>
+                <a class='icon-btn adjust' href='".url_for("/inventory/adjust?id=".$id)."' title='Adjust inventory'>
+                  <svg class='icon'><use href=\"#i-adjust\"></use></svg><span class='sr-only'>Adjust</span>
+                </a>
+                <a class='icon-btn view' href='".url_for("/inventory/history?id=".$id)."' title='View history'>
+                  <svg class='icon'><use href=\"#i-view\"></use></svg><span class='sr-only'>History</span>
+                </a>
               </p>
             </aside>";
 
@@ -126,7 +154,14 @@ $router->get('/ingredients/edit', function() {
     </label>
     <button>Save changes</button>
   </form>
-  <p><a class='danger' href='".url_for("/ingredients/delete?id=".(int)$ing['id'])."' onclick=\"return confirm('Deactivate this ingredient?');\">Deactivate</a></p>";
+  <p>
+    <a class='icon-btn danger' href='".url_for("/ingredients/delete?id=".(int)$ing['id'])."'
+       title='Deactivate ingredient'
+       onclick=\"return confirm('Deactivate this ingredient?');\">
+      <svg class='icon'><use href=\"#i-delete\"></use></svg><span class='sr-only'>Deactivate</span>
+    </a>
+  </p>
+  ";
 
   render('Edit Ingredient', $body);
 });

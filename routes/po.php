@@ -13,56 +13,73 @@ declare(strict_types=1);
     return strtoupper($m) === strtoupper($method) && rtrim($path, '/') === rtrim($p, '/');
   };
 
-    // ---- LIST: GET /po ----
-    if ($is('GET','/po')) {
-      require_admin();
-    
-      $rows = $pdo->query("
-        SELECT
-          po.id,
-          po.order_date,
-          po.po_number,
-          po.currency,
-          po.fx_rate_used,
-          COALESCE(s.name,'') AS supplier_name,
-          COUNT(pol.id) AS line_count,
-          COALESCE(SUM(pol.qty * pol.unit_cost_bwp), 0) AS total_bwp
-        FROM purchase_orders po
-        LEFT JOIN suppliers s ON s.id = po.supplier_id
-        LEFT JOIN purchase_order_lines pol ON pol.purchase_order_id = po.id
-        GROUP BY po.id, po.order_date, po.po_number, po.currency, po.fx_rate_used, supplier_name
-        ORDER BY po.order_date DESC, po.id DESC
-        LIMIT 200
-      ")->fetchAll();
-    
-      $list = table_open()
-        . "<tr><th>Date</th><th>PO #</th><th>Supplier</th>
-            <th class='right'>Lines</th><th class='right'>Total (BWP)</th><th>Actions</th></tr>";
-    
-      foreach ($rows as $r) {
-        $supp = (string)($r['supplier_name'] ?? '');
-        $supplierHtml = ($supp !== '') ? h($supp) : "<span class='muted'>—</span>";
-        $list .= "<tr>
-          <td>".h($r['order_date'])."</td>
-          <td>".h((string)$r['po_number'])."</td>
-          <td>".$supplierHtml."</td>
-          <td class='right'>".(int)$r['line_count']."</td>
-          <td class='right'>".number_format((float)$r['total_bwp'], 2)."</td>
-          <td><a href='".url_for("/po/view?id=".(int)$r['id'])."'>View</a> &nbsp;|&nbsp;
-              <a href='".url_for("/po/edit?id=".(int)$r['id'])."'>Edit</a></td>
-        </tr>";
-      }
-      if (!$rows) {
-        $list .= "<tr><td colspan='6' class='center muted'>No purchase orders yet.</td></tr>";
-      }
-      $list .= "</table>";
-    
-      $btn = "<p><a class='btn' href='".url_for("/po/new")."'>New PO</a></p>";
-      render('Purchase Orders', "<h1>Purchase Orders</h1>{$btn}{$list}{$btn}");
-      exit;
-    }
+  /* =========================
+     LIST: GET /po
+  ========================== */
+  if ($is('GET','/po')) {
+    require_admin();
 
-  // ---- VIEW: GET /po/view?id=... ----
+    $rows = $pdo->query("
+      SELECT
+        po.id,
+        po.order_date,
+        po.po_number,
+        po.currency,
+        po.fx_rate_used,
+        COALESCE(s.name,'') AS supplier_name,
+        COUNT(pol.id) AS line_count,
+        COALESCE(SUM(pol.qty * pol.unit_cost_bwp), 0) AS total_bwp
+      FROM purchase_orders po
+      LEFT JOIN suppliers s ON s.id = po.supplier_id
+      LEFT JOIN purchase_order_lines pol ON pol.purchase_order_id = po.id
+      GROUP BY po.id, po.order_date, po.po_number, po.currency, po.fx_rate_used, supplier_name
+      ORDER BY po.order_date DESC, po.id DESC
+      LIMIT 200
+    ")->fetchAll();
+
+    $list = table_open()
+      . "<tr><th>Date</th><th>PO #</th><th>Supplier</th>
+          <th class='right'>Lines</th><th class='right'>Total (BWP)</th><th>Actions</th></tr>";
+
+    foreach ($rows as $r) {
+      $supp = (string)($r['supplier_name'] ?? '');
+      $supplierHtml = ($supp !== '') ? h($supp) : "<span class='muted'>—</span>";
+      $list .= "<tr>
+        <td>".h($r['order_date'])."</td>
+        <td>".h((string)$r['po_number'])."</td>
+        <td>".$supplierHtml."</td>
+        <td class='right'>".(int)$r['line_count']."</td>
+        <td class='right'>".number_format((float)$r['total_bwp'], 2)."</td>
+        <td class='nowrap'>
+          <a class='icon-btn view' href='".url_for("/po/view?id=".(int)$r['id'])."' title='View'>
+            <svg class='icon'><use href=\"#i-view\"></use></svg><span class='sr-only'>View</span>
+          </a>
+          <a class='icon-btn edit' href='".url_for("/po/edit?id=".(int)$r['id'])."' title='Edit'>
+            <svg class='icon'><use href=\"#i-edit\"></use></svg><span class='sr-only'>Edit</span>
+          </a>
+        </td>
+      </tr>";
+    }
+    if (!$rows) {
+      $list .= "<tr><td colspan='6' class='center muted'>No purchase orders yet.</td></tr>";
+    }
+    $list .= "</table>";
+
+    $btn = "
+      <p>
+        <a class='icon-btn new' href='".url_for("/po/new")."' title='New'>
+          <svg class='icon'><use href=\"#i-new\"></use></svg><span class='sr-only'>New</span>
+        </a>
+      </p>
+    ";
+
+    render('Purchase Orders', "<h1>Purchase Orders</h1>{$btn}{$list}{$btn}");
+    exit;
+  }
+
+  /* =========================
+     VIEW: GET /po/view?id=...
+  ========================== */
   if ($is('GET','/po/view')) {
     require_admin();
     $id = (int)($_GET['id'] ?? 0); if ($id<=0) { http_response_code(400); exit('Bad id'); }
@@ -74,7 +91,7 @@ declare(strict_types=1);
       WHERE po.id=?
     ");
     $po->execute([$id]); $H = $po->fetch();
-    if (!$H) { http_response_code(404); render('PO','<p class="err">Not found</p>'); exit; }
+    if (!$H) { http_response_code(404); render('PO','<p class=\"err\">Not found</p>'); exit; }
 
     $lines = $pdo->prepare("
       SELECT pol.*, i.name AS ingredient_name, i.unit_kind
@@ -88,7 +105,11 @@ declare(strict_types=1);
     $hdr = "<h1>PO ".h((string)$H['po_number'])."</h1>
             <p>Date: ".h($H['order_date'])." • Supplier: ".h((string)$H['supplier_name'])."
                • Currency: ".h($H['currency'])." @ ".number_format((float)$H['fx_rate_used'],6)."</p>
-            <p><a href='".url_for("/po/edit?id=".$id)."'>Edit this PO</a></p>";
+            <div class='nowrap' style='margin:.5rem 0'>
+              <a class='icon-btn edit' href='".url_for("/po/edit?id=".$id)."' title='Edit'>
+                <svg class='icon'><use href=\"#i-edit\"></use></svg><span class='sr-only'>Edit</span>
+              </a>
+            </div>";
 
     $tbl = table_open() . "<tr><th>Ingredient</th><th class='right'>Qty</th><th>Unit</th>
                    <th class='right'>Unit cost (native)</th><th class='right'>Unit cost (BWP)</th><th>Note</th></tr>";
@@ -111,11 +132,17 @@ declare(strict_types=1);
     exit;
   }
 
-  // ---- NEW: GET /po/new ----
+  /* =========================
+     NEW: GET /po/new
+  ========================== */
   if ($is('GET','/po/new')) {
     require_admin();
     $ing = $pdo->query("SELECT id,name,unit_kind FROM ingredients WHERE is_active=1 ORDER BY name")->fetchAll();
-    $opt = ""; foreach ($ing as $i) { $opt .= "<option value='".(int)$i['id']."'>".h($i['name'])." (".h($i['unit_kind']).")</option>"; }
+
+    $opt = '';
+    foreach ($ing as $i) {
+      $opt .= "<option value='".(int)$i['id']."'>".h($i['name'])." (".h($i['unit_kind']).")</option>";
+    }
 
     $tok = csrf_token();
     $today = date('Y-m-d');
@@ -127,6 +154,15 @@ declare(strict_types=1);
       if (!$q) $q = fx_get_manual_prev($pdo, $today, $currencyDefault, 'BWP');
       if ($q) { $fxPrefill = (float)$q['rate']; $fxSource = $q['source'].' (db)'; }
     }
+
+    $rowTplNew = "<td><select name='ing_id[]'>".$opt."</select></td>"
+               . "<td><input name='qty[]' type='number' step='0.001' required></td>"
+               . "<td><input name='uc_native[]' type='number' step='0.0001' required></td>"
+               . "<td><input name='lnote[]'></td>"
+               . "<td class='nowrap'><button class='icon-btn danger' onclick='return rmLine(this)' title='Remove'>"
+               .   "<svg class='icon'><use href=\"#i-delete\"></use></svg><span class='sr-only'>Remove</span>"
+               . "</button></td>";
+    $rowTplJsNew = json_encode($rowTplNew, JSON_UNESCAPED_SLASHES);
 
     $body = "<h1>New Purchase Order</h1>
     <form method='post' action='".url_for("/po/save")."' id='poForm'>
@@ -153,13 +189,7 @@ declare(strict_types=1);
             <tr><th>Ingredient</th><th>Qty (canonical)</th><th>Line total (native)</th><th>Note</th><th></th></tr>
           </thead>
           <tbody id='lines'>
-            <tr>
-              <td><select name='ing_id[]'>{$opt}</select></td>
-              <td><input name='qty[]' type='number' step='0.001'></td>
-              <td><input name='uc_native[]' type='number' step='0.0001'></td>
-              <td><input name='lnote[]'></td>
-              <td><button class='link danger' onclick='return rmLine(this)'>Remove</button></td>
-            </tr>
+            <tr>{$rowTplNew}</tr>
           </tbody>
         </table>
         <p><button class='link' onclick='return addLine()'>+ Add line</button></p>
@@ -190,11 +220,7 @@ declare(strict_types=1);
       window.addLine = function(){
         var tb = document.getElementById('lines');
         var tr = document.createElement('tr');
-        tr.innerHTML = \"<td><select name='ing_id[]'>".str_replace(["\n","\r","'"],["","","&#39;"],$opt)."</select></td>\"+
-                       \"<td><input name='qty[]' type='number' step='0.001'></td>\"+
-                       \"<td><input name='uc_native[]' type='number' step='0.0001'></td>\"+
-                       \"<td><input name='lnote[]'></td>\"+
-                       \"<td><button class='link danger' onclick='return rmLine(this)'>Remove</button></td>\";
+        tr.innerHTML = ".$rowTplJsNew.";
         tb.appendChild(tr);
         return false;
       };
@@ -210,7 +236,10 @@ declare(strict_types=1);
     exit;
   }
 
-  // ---- SAVE: POST /po/save ----
+  /* =========================
+     SAVE: POST /po/save
+     (Robust multi-row handling)
+  ========================== */
   if ($is('POST','/po/save')) {
     require_admin();
     csrf_verify();
@@ -237,7 +266,7 @@ declare(strict_types=1);
         if ($fx > 0) fx_upsert_manual($pdo, $order_date, $currency, 'BWP', (float)$fx);
       }
 
-      // supplier upsert
+      // Supplier upsert
       $supplier_id = null;
       if ($supplier_name !== '') {
         $s = $pdo->prepare("SELECT id FROM suppliers WHERE name=?");
@@ -246,38 +275,56 @@ declare(strict_types=1);
         else { $s = $pdo->prepare("INSERT INTO suppliers (name) VALUES (?)"); $s->execute([$supplier_name]); $supplier_id = (int)$pdo->lastInsertId(); }
       }
 
+      // Insert PO header
       $stmt = $pdo->prepare("INSERT INTO purchase_orders (po_number, supplier_id, order_date, currency, fx_rate_used, created_by) VALUES (?,?,?,?,?,?)");
       $stmt->execute([$po_number ?: null, $supplier_id, $order_date, $currency, $fx, (int)($_SESSION['user']['id'] ?? 0)]);
       $po_id = (int)$pdo->lastInsertId();
 
+      // Gather arrays (may be ragged)
       $ing_ids = $_POST['ing_id'] ?? [];
       $qtys    = $_POST['qty'] ?? [];
-      $ucs     = $_POST['uc_native'] ?? [];
+      $ucs     = $_POST['uc_native'] ?? []; // LINE TOTAL (native), we compute unit from this
       $lns     = $_POST['lnote'] ?? [];
 
-      for ($i=0; $i<count($ing_ids); $i++) {
-        $ing_id = (int)$ing_ids[$i];
-        $qty    = (float)$qtys[$i];
-        $line_total_native = (float)($ucs[$i] ?? 0);
-        $ucn = $qty > 0 ? $line_total_native / $qty : 0.0;
-        $lnote = trim($lns[$i] ?? '');
-        if ($ing_id && $qty > 0 && $ucn > 0) {
-          $ucb = $ucn * $fx;
-          $p = $pdo->prepare("INSERT INTO purchase_order_lines (purchase_order_id, ingredient_id, qty, unit_cost_native, unit_cost_bwp, line_note) VALUES (?,?,?,?,?,?)");
-          $p->execute([$po_id, $ing_id, $qty, $ucn, $ucb, $lnote ?: null]);
-          $pol_id = (int)$pdo->lastInsertId();
+      $insL = $pdo->prepare("
+        INSERT INTO purchase_order_lines (purchase_order_id, ingredient_id, qty, unit_cost_native, unit_cost_bwp, line_note)
+        VALUES (?,?,?,?,?,?)
+      ");
+      $insT = $pdo->prepare("
+        INSERT INTO inventory_txns
+          (ingredient_id, txn_ts, txn_date, txn_type, qty, unit_kind, unit_cost_bwp, source_table, source_id, note, created_by)
+        VALUES (?, NOW(), ?, 'purchase', ?, (SELECT unit_kind FROM ingredients WHERE id=?), ?, 'purchase_order_lines', ?, ?, ?)
+      ");
 
-          $inv = $pdo->prepare("INSERT INTO inventory_txns (ingredient_id, txn_ts, txn_date, txn_type, qty, unit_kind, unit_cost_bwp, source_table, source_id, note, created_by)
-                                VALUES (?, NOW(), ?, 'purchase', ?, (SELECT unit_kind FROM ingredients WHERE id=?), ?, 'purchase_order_lines', ?, ?, ?)");
-          $inv->execute([$ing_id, $order_date, $qty, $ing_id, $ucb, $pol_id, "PO #$po_id", (int)($_SESSION['user']['id'] ?? 0)]);
-        }
+      $rowsCount = max(count($ing_ids), count($qtys), count($ucs), count($lns));
+      $affectedIids = [];
+
+      for ($i = 0; $i < $rowsCount; $i++) {
+        $ing_id = isset($ing_ids[$i]) ? (int)$ing_ids[$i] : 0;
+        $qty    = isset($qtys[$i]) ? (float)$qtys[$i] : 0.0;
+        $totalN = isset($ucs[$i]) ? (float)$ucs[$i] : 0.0; // line total native
+        $lnote  = isset($lns[$i]) ? trim((string)$lns[$i]) : '';
+
+        // Consider row "touched" if any field is present
+        $touched = ($ing_id > 0) || ($qty > 0) || ($totalN > 0) || ($lnote !== '');
+        if (!$touched) continue;                   // blank row → skip cleanly
+        if ($ing_id <= 0 || $qty <= 0 || $totalN <= 0) continue; // incomplete row → skip
+
+        $ucn = $totalN / $qty;   // per-unit native
+        $ucb = $ucn * $fx;       // per-unit BWP
+
+        $insL->execute([$po_id, $ing_id, $qty, $ucn, $ucb, $lnote !== '' ? $lnote : null]);
+        $pol_id = (int)$pdo->lastInsertId();
+
+        $insT->execute([$ing_id, $order_date, $qty, $ing_id, $ucb, $pol_id, "PO #$po_id", (int)($_SESSION['user']['id'] ?? 0)]);
+        $affectedIids[$ing_id] = true;
       }
 
       // Recalc WAC for affected ingredients
-      if (!function_exists('recalc_wac')) { require_once __DIR__ . '/../app/wac_tools.php'; }
-      $iidRows = $pdo->prepare("SELECT DISTINCT ingredient_id FROM purchase_order_lines WHERE purchase_order_id=?");
-      $iidRows->execute([$po_id]);
-      foreach ($iidRows as $r) recalc_wac($pdo, (int)$r['ingredient_id']);
+      if (!empty($affectedIids)) {
+        if (!function_exists('recalc_wac')) { require_once __DIR__ . '/../app/wac_tools.php'; }
+        foreach (array_keys($affectedIids) as $iid) recalc_wac($pdo, (int)$iid);
+      }
 
       return true;
     });
@@ -286,7 +333,9 @@ declare(strict_types=1);
     exit;
   }
 
-  // ---- EDIT: GET /po/edit?id=... ----
+  /* =========================
+     EDIT: GET /po/edit?id=...
+  ========================== */
   if ($is('GET','/po/edit')) {
     require_admin();
     $id = (int)($_GET['id'] ?? 0); if ($id<=0) { http_response_code(400); exit('Bad id'); }
@@ -298,7 +347,7 @@ declare(strict_types=1);
       WHERE po.id=?
     ");
     $po->execute([$id]); $H = $po->fetch();
-    if (!$H) { http_response_code(404); render('Edit PO','<p class="err">Not found</p>'); exit; }
+    if (!$H) { http_response_code(404); render('Edit PO','<p class=\"err\">Not found</p>'); exit; }
 
     $ing = $pdo->query("SELECT id,name,unit_kind FROM ingredients WHERE is_active=1 ORDER BY name")->fetchAll();
     $buildOpts = function(int $sel) use ($ing): string {
@@ -336,7 +385,7 @@ declare(strict_types=1);
     $tbl = "<fieldset><legend>Lines</legend>
       ".table_open()."
         <thead>
-          <tr><th>Ingredient</th><th>Qty (canonical)</th><th>Line total (native)</th><th>Note</th><th></th></tr>
+          <tr><th>Ingredient</th><th>Qty (canonical)</th><th>Line total (native)</th><th>Note</th><th class='nowrap'>Actions</th></tr>
         </thead>
         <tbody id='lines'>";
         if ($L) {
@@ -348,7 +397,11 @@ declare(strict_types=1);
               <td><input name='qty[]' type='number' step='0.001' required value='".$qtyVal."'></td>
               <td><input name='uc_native[]' type='number' step='0.0001' required value='".$lineTotalNative."'></td>
               <td><input name='lnote[]' value='".h((string)$r['line_note'])."'></td>
-              <td><button class='link danger' onclick='return rmLine(this)'>Remove</button></td>
+              <td class='nowrap'>
+                <button class='icon-btn danger' onclick='return rmLine(this)' title='Remove'>
+                  <svg class='icon'><use href=\"#i-delete\"></use></svg><span class='sr-only'>Remove</span>
+                </button>
+              </td>
             </tr>";
           }
         } else {
@@ -357,26 +410,32 @@ declare(strict_types=1);
             <td><input name='qty[]' type='number' step='0.001' required></td>
             <td><input name='uc_native[]' type='number' step='0.0001' required></td>
             <td><input name='lnote[]'></td>
-            <td><button class='link danger' onclick='return rmLine(this)'>Remove</button></td>
+            <td class='nowrap'>
+              <button class='icon-btn danger' onclick='return rmLine(this)' title='Remove'>
+                <svg class='icon'><use href=\"#i-delete\"></use></svg><span class='sr-only'>Remove</span>
+              </button>
+            </td>
           </tr>";
         }
     $tbl .= "</tbody></table><p><button class='link' onclick='return addLine()'>+ Add line</button></p></fieldset>";
 
-    // Build one blank line row in PHP, then JSON-encode it for JS
+    // New-row template for edit page
     $optsForNew = str_replace(["\n", "\r"], '', $buildOpts(0));
     $rowTpl = "<td><select name='ing_id[]'>".$optsForNew."</select></td>"
             . "<td><input name='qty[]' type='number' step='0.001' required></td>"
             . "<td><input name='uc_native[]' type='number' step='0.0001' required></td>"
             . "<td><input name='lnote[]'></td>"
-            . "<td><button class='link danger' onclick='return rmLine(this)'>Remove</button></td>";
+            . "<td class='nowrap'><button class='icon-btn danger' onclick='return rmLine(this)' title='Remove'>"
+            .   "<svg class='icon'><use href=\"#i-delete\"></use></svg><span class='sr-only'>Remove</span>"
+            . "</button></td>";
     $rowTplJs = json_encode($rowTpl, JSON_UNESCAPED_SLASHES);
-    
+
     $js = "<script>
     (function(){
       window.addLine = function(){
         var tb = document.getElementById('lines');
         var tr = document.createElement('tr');
-        tr.innerHTML = " . $rowTplJs . ";
+        tr.innerHTML = ".$rowTplJs.";
         tb.appendChild(tr);
         return false;
       };
@@ -393,7 +452,10 @@ declare(strict_types=1);
     exit;
   }
 
-  // ---- UPDATE: POST /po/update ----
+  /* =========================
+     UPDATE: POST /po/update
+     (Robust multi-row handling)
+  ========================== */
   if ($is('POST','/po/update')) {
     require_admin();
     csrf_verify();
@@ -405,7 +467,7 @@ declare(strict_types=1);
     if ($id<=0) { http_response_code(400); exit('Bad id'); }
 
     db_tx(function(PDO $pdo) use ($id,$po_number,$supplier_nm,$order_date) {
-      // lock header
+      // Lock header
       $st = $pdo->prepare("SELECT * FROM purchase_orders WHERE id=? FOR UPDATE");
       $st->execute([$id]); $H = $st->fetch();
       if (!$H) throw new RuntimeException('PO not found');
@@ -420,15 +482,15 @@ declare(strict_types=1);
         else { $s = $pdo->prepare("INSERT INTO suppliers (name) VALUES (?)"); $s->execute([$supplier_nm]); $supplier_id = (int)$pdo->lastInsertId(); }
       }
 
-      // Update header (currency/fx remain locked)
+      // Update header (currency/fx locked)
       $pdo->prepare("UPDATE purchase_orders SET po_number=?, supplier_id=?, order_date=? WHERE id=?")
           ->execute([$po_number ?: null, $supplier_id, $order_date, $id]);
 
-      // capture old ingredients
+      // Capture old ingredient IDs for WAC recompute
       $oldI = $pdo->prepare("SELECT DISTINCT ingredient_id FROM purchase_order_lines WHERE purchase_order_id=?");
       $oldI->execute([$id]); $oldIds = array_map('intval', array_column($oldI->fetchAll(), 'ingredient_id'));
 
-      // delete old inv txns + lines
+      // Remove prior line txns + lines
       $pdo->prepare("
         DELETE it FROM inventory_txns it
         JOIN purchase_order_lines pol ON pol.id=it.source_id AND it.source_table='purchase_order_lines'
@@ -436,55 +498,50 @@ declare(strict_types=1);
       ")->execute([$id]);
       $pdo->prepare("DELETE FROM purchase_order_lines WHERE purchase_order_id=?")->execute([$id]);
 
-      // reinsert lines from form
-        $ing_ids = $_POST['ing_id'] ?? [];
-        $qtys    = $_POST['qty'] ?? [];
-        $ucs     = $_POST['uc_native'] ?? [];
-        $lns     = $_POST['lnote'] ?? [];
-        
-        $insL = $pdo->prepare("INSERT INTO purchase_order_lines (purchase_order_id, ingredient_id, qty, unit_cost_native, unit_cost_bwp, line_note)
-                               VALUES (?,?,?,?,?,?)");
-        $insT = $pdo->prepare("INSERT INTO inventory_txns
+      // Reinsert from form (robust multi-row)
+      $ing_ids = $_POST['ing_id'] ?? [];
+      $qtys    = $_POST['qty'] ?? [];
+      $ucs     = $_POST['uc_native'] ?? []; // LINE TOTAL native
+      $lns     = $_POST['lnote'] ?? [];
+
+      $insL = $pdo->prepare("
+        INSERT INTO purchase_order_lines (purchase_order_id, ingredient_id, qty, unit_cost_native, unit_cost_bwp, line_note)
+        VALUES (?,?,?,?,?,?)
+      ");
+      $insT = $pdo->prepare("
+        INSERT INTO inventory_txns
           (ingredient_id, txn_ts, txn_date, txn_type, qty, unit_kind, unit_cost_bwp, source_table, source_id, note, created_by)
-          VALUES (?, NOW(), ?, 'purchase', ?, (SELECT unit_kind FROM ingredients WHERE id=?), ?, 'purchase_order_lines', ?, ?, ?)");
-        
-        $newIds = [];
-        $incomplete = false;
-        
-        $rowsCount = max(count($ing_ids), count($qtys), count($ucs));
-        for ($i = 0; $i < $rowsCount; $i++) {
-          $ing_id = isset($ing_ids[$i]) ? (int)$ing_ids[$i] : 0;
-          $qty    = isset($qtys[$i]) ? (float)$qtys[$i] : 0.0;
-          $totalN = isset($ucs[$i]) ? (float)$ucs[$i] : 0.0;   // this is LINE total (native)
-          $lnote  = isset($lns[$i]) ? trim($lns[$i]) : '';
-        
-          // If the user touched the row (ingredient chosen or qty/total filled), require both qty and total.
-          $touched = ($ing_id > 0) || ($qty > 0) || ($totalN > 0) || ($lnote !== '');
-          if ($touched && ($ing_id <= 0 || $qty <= 0 || $totalN <= 0)) {
-            $incomplete = true;
-            continue; // skip inserting this broken row
-          }
-        
-          if ($ing_id && $qty > 0 && $totalN > 0) {
-            $ucn = $totalN / $qty;            // per-unit native
-            $ucb = $ucn * $fx;                // per-unit BWP via locked-in FX
-        
-            $insL->execute([$id, $ing_id, $qty, $ucn, $ucb, $lnote ?: null]);
-            $pol_id = (int)$pdo->lastInsertId();
-        
-            $insT->execute([$ing_id, $order_date, $qty, $ing_id, $ucb, $pol_id, "PO #$id (edit)", (int)($_SESSION['user']['id'] ?? 0)]);
-            $newIds[$ing_id] = true;
-          }
-        }
-        
-        if ($incomplete) {
-          throw new RuntimeException('Some lines were incomplete (ingredient, qty, and line total are required). No partial save was done.');
-        }
+        VALUES (?, NOW(), ?, 'purchase', ?, (SELECT unit_kind FROM ingredients WHERE id=?), ?, 'purchase_order_lines', ?, ?, ?)
+      ");
+
+      $newIds = [];
+      $rowsCount = max(count($ing_ids), count($qtys), count($ucs), count($lns));
+      for ($i = 0; $i < $rowsCount; $i++) {
+        $ing_id = isset($ing_ids[$i]) ? (int)$ing_ids[$i] : 0;
+        $qty    = isset($qtys[$i]) ? (float)$qtys[$i] : 0.0;
+        $totalN = isset($ucs[$i]) ? (float)$ucs[$i] : 0.0;   // line total native
+        $lnote  = isset($lns[$i]) ? trim((string)$lns[$i]) : '';
+
+        $touched = ($ing_id > 0) || ($qty > 0) || ($totalN > 0) || ($lnote !== '');
+        if (!$touched) continue;                         // fully blank row → skip
+        if ($ing_id <= 0 || $qty <= 0 || $totalN <= 0) continue; // incomplete → skip
+
+        $ucn = $totalN / max($qty, 1e-9);
+        $ucb = $ucn * $fx;
+
+        $insL->execute([$id, $ing_id, $qty, $ucn, $ucb, $lnote !== '' ? $lnote : null]);
+        $pol_id = (int)$pdo->lastInsertId();
+
+        $insT->execute([$ing_id, $order_date, $qty, $ing_id, $ucb, $pol_id, "PO #$id (edit)", (int)($_SESSION['user']['id'] ?? 0)]);
+        $newIds[$ing_id] = true;
+      }
 
       // Recalc WAC for union(old,new)
-      if (!function_exists('recalc_wac')) { require_once __DIR__ . '/../app/wac_tools.php'; }
       $all = array_unique(array_merge($oldIds, array_keys($newIds)));
-      foreach ($all as $iid) recalc_wac($pdo, (int)$iid);
+      if (!empty($all)) {
+        if (!function_exists('recalc_wac')) { require_once __DIR__ . '/../app/wac_tools.php'; }
+        foreach ($all as $iid) recalc_wac($pdo, (int)$iid);
+      }
 
       return true;
     });
