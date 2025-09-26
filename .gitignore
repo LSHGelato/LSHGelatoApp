@@ -1,32 +1,21 @@
-# system
-.DS_Store
-Thumbs.db
+# PHP
+/vendor/
+/composer.lock
 
-# logs/temp/uploads
-logs/
-*.log
-tmp/
-uploads/*
+# Runtime
+/var/*
+!/var/.keep
 
-# env / secrets
-app/env.local.php
+# Local env / secrets
 .env
 .env.*
 
-# composer (if you add it later)
-vendor/
-composer.lock
-
-# IDE
-.vscode/
+# OS/editor
+.DS_Store
+Thumbs.db
 .idea/
+.vscode/
 
-# local/secrets/runtime
-app/env.local.php
-var/sessions/
-var/cache/
-var/tmp/
+# Logs & cache
 *.log
-*.zip
-var/REVISION
-error_log
+cache/

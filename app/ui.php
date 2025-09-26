@@ -144,6 +144,8 @@ function render(string $title, string $body): void {
           <a href='".url_for("/po")."'>PO</a>
           <a href='".url_for("/recipes")."'>Recipes</a>
           <a href='".url_for("/batches")."'>Batches</a>
+          <a href='".url_for('/orders')."'>Orders</a>
+          <a href='".url_for('/fg')."'>Finished</a>
           ";
 
   if (!empty($_SESSION['user'])) {
@@ -154,6 +156,7 @@ function render(string $title, string $body): void {
         $nav .= " <a href='".url_for("/admin/enrich")."'>Enrich</a>";
       }
       $nav .= " <a href='".url_for("/admin/tools")."'>Admin</a>";
+      $nav .= " <a href='".url_for("/admin/fx")."'>FX</a>";
     }
     $nav .= " <a href='".url_for("/logout")."'>Logout</a>";
   } else {
@@ -173,10 +176,18 @@ function render(string $title, string $body): void {
       }
     }
   }
+    header('X-Frame-Options: DENY');
+    header('X-Content-Type-Options: nosniff');
+    header('Referrer-Policy: strict-origin-when-cross-origin');
+    // Loosen CSP as needed if you later add external assets:
+    header("Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'");
 
-  echo "<!doctype html><meta charset='utf-8'><title>".h($title)."</title>"
-     . "<link rel='stylesheet' href='/assets/app.css?v=20250922'>"
-     . "<header><div><strong>LSH Gelato</strong></div><nav>{$nav}</nav></header><hr/>"; 
+echo "<!doctype html>"
+   . "<meta charset='utf-8'>"
+   . "<meta name='viewport' content='width=device-width, initial-scale=1'>"
+   . "<title>".h($title)."</title>"
+   . "<link rel='stylesheet' href='/assets/app.css?v=20250922'>"
+   . "<header><div><strong>LSH Gelato</strong></div><nav>{$nav}</nav></header><hr/>";
 
   require __DIR__ . '/partials/icons.svg.php';   // emit the hidden <svg> sprite once
 

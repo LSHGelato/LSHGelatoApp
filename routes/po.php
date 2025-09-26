@@ -132,57 +132,81 @@ declare(strict_types=1);
     exit;
   }
 
-  /* =========================
-     NEW: GET /po/new
-  ========================== */
-  if ($is('GET','/po/new')) {
-    require_admin();
-    $ing = $pdo->query("SELECT id,name,unit_kind FROM ingredients WHERE is_active=1 ORDER BY name")->fetchAll();
+/* =========================
+   NEW: GET /po/new
+========================== */
+if ($is('GET','/po/new')) {
+  require_admin();
 
-    $opt = '';
-    foreach ($ing as $i) {
-      $opt .= "<option value='".(int)$i['id']."'>".h($i['name'])." (".h($i['unit_kind']).")</option>";
-    }
+  $ing = $pdo->query("SELECT id,name,unit_kind FROM ingredients WHERE is_active=1 ORDER BY name")->fetchAll();
 
-    $tok = csrf_token();
-    $today = date('Y-m-d');
-    $currencyDefault = 'BWP';
-    $fxPrefill = 1.000000; $fxSource = 'par';
-    if (!empty($_GET['currency'])) $currencyDefault = preg_replace('/[^A-Z]/','', strtoupper($_GET['currency']));
-    if ($currencyDefault !== 'BWP') {
-      $q = fx_get_cached($pdo, $today, $currencyDefault, 'BWP');
-      if (!$q) $q = fx_get_manual_prev($pdo, $today, $currencyDefault, 'BWP');
-      if ($q) { $fxPrefill = (float)$q['rate']; $fxSource = $q['source'].' (db)'; }
-    }
+  $opt = '';
+  foreach ($ing as $i) {
+    $opt .= "<option value='".(int)$i['id']."'>".h($i['name'])." (".h($i['unit_kind']).")</option>";
+  }
 
-    $rowTplNew = "<td><select name='ing_id[]'>".$opt."</select></td>"
-               . "<td><input name='qty[]' type='number' step='0.001' required></td>"
-               . "<td><input name='uc_native[]' type='number' step='0.0001' required></td>"
-               . "<td><input name='lnote[]'></td>"
-               . "<td class='nowrap'><button class='icon-btn danger' onclick='return rmLine(this)' title='Remove'>"
-               .   "<svg class='icon'><use href=\"#i-delete\"></use></svg><span class='sr-only'>Remove</span>"
-               . "</button></td>";
-    $rowTplJsNew = json_encode($rowTplNew, JSON_UNESCAPED_SLASHES);
+  $tok = csrf_token();
+  $today = date('Y-m-d');
+  $currencyDefault = 'BWP';
+  $fxPrefill = 1.000000; $fxSource = 'par';
+  if (!empty($_GET['currency'])) $currencyDefault = preg_replace('/[^A-Z]/','', strtoupper($_GET['currency']));
+  if ($currencyDefault !== 'BWP') {
+    $q = fx_get_cached($pdo, $today, $currencyDefault, 'BWP');
+    if (!$q) $q = fx_get_manual_prev($pdo, $today, $currencyDefault, 'BWP');
+    if ($q) { $fxPrefill = (float)$q['rate']; $fxSource = ($q['source'] ?? 'db').' (db)'; }
+  }
 
+  $rowTplNew = "<td><select name='ing_id[]'>".$opt."</select></td>"
+             . "<td><input name='qty[]' type='number' step='0.001' required></td>"
+             . "<td><input name='uc_native[]' type='number' step='0.0001' required></td>"
+             . "<td><input name='lnote[]'></td>"
+             . "<td class='nowrap'><button class='icon-btn danger' onclick='return rmLine(this)' title='Remove'>"
+             .   "<svg class='icon'><use href=\"#i-delete\"></use></svg><span class='sr-only'>Remove</span>"
+             . "</button></td>";
+  $rowTplJsNew = json_encode($rowTplNew, JSON_UNESCAPED_SLASHES);
+
+    // Build a compact header table (PO #, Supplier, Date, Currency, FX)
+    $headerTbl = table_open()
+      . "<tr>
+           <th><label for='po_number'>PO Number</label></th>
+           <td><input id='po_number' name='po_number' autocomplete='off'></td>
+         </tr>"
+      . "<tr>
+           <th><label for='supplier'>Supplier (free text)</label></th>
+           <td><input id='supplier' name='supplier' autocomplete='off'></td>
+         </tr>"
+      . "<tr>
+           <th><label for='order_date'>Order date</label></th>
+           <td><input id='order_date' type='date' name='order_date' value='".h($today)."'></td>
+         </tr>"
+      . "<tr>
+           <th><label for='curSel'>Currency</label></th>
+           <td>
+             <select name='currency' id='curSel'>
+               <option ".($currencyDefault==='USD'?'selected':'').">USD</option>
+               <option ".($currencyDefault==='BWP'?'selected':'').">BWP</option>
+               <option ".($currencyDefault==='ZAR'?'selected':'').">ZAR</option>
+             </select>
+           </td>
+         </tr>"
+      . "<tr>
+           <th><label for='fx'>FX rate → BWP</label></th>
+           <td>
+             <input type='number' name='fx' id='fx' step='0.000001' value='".number_format($fxPrefill,6,'.','')."'>
+             <div class='small muted' id='fxsrc'>source: ".h($fxSource)."</div>
+           </td>
+         </tr>"
+      . "</table>";
+    
+    // Rebuild $body using the header table above and keep the existing Lines table + JS
     $body = "<h1>New Purchase Order</h1>
     <form method='post' action='".url_for("/po/save")."' id='poForm'>
       ".csrf_field($tok)."
-      <div class='row'>
-        <div class='col'><label>PO Number <input name='po_number'></label></div>
-        <div class='col'><label>Supplier (free text) <input name='supplier'></label></div>
-        <div class='col'><label>Order date <input type='date' name='order_date' value='".h($today)."'></label></div>
-        <div class='col'><label>Currency
-          <select name='currency' id='curSel'>
-            <option ".($currencyDefault==='USD'?'selected':'').">USD</option>
-            <option ".($currencyDefault==='BWP'?'selected':'').">BWP</option>
-            <option ".($currencyDefault==='ZAR'?'selected':'').">ZAR</option>
-          </select></label></div>
-        <div class='col'><label>FX rate to BWP
-          <input type='number' name='fx' id='fx' step='0.000001' value='".number_format($fxPrefill,6,'.','')."'>
-        </label>
-        <div class='small muted' id='fxsrc'>source: ".h($fxSource)."</div></div>
-      </div>
-
+    
+      <fieldset><legend>Header</legend>
+        {$headerTbl}
+      </fieldset>
+    
       <fieldset><legend>Lines</legend>
         ".table_open()."
           <thead>
@@ -194,47 +218,89 @@ declare(strict_types=1);
         </table>
         <p><button class='link' onclick='return addLine()'>+ Add line</button></p>
       </fieldset>
-
+    
       <button>Save PO</button>
-    </form>
+    </form>";
 
+  // Append JS in a separate string (so the PHP string above is properly closed)
+      $endpoint = h(url_for('/fx/quote'));
+      $body .= <<<JS
     <script>
     (function(){
-      var cur  = document.getElementById('curSel');
-      var date = document.querySelector(\"input[name='order_date']\");
-      function refresh(){
-        if (!cur) return;
-        var c = cur.value;
-        if (c==='BWP'){ document.getElementById('fx').value='1.000000'; document.getElementById('fxsrc').textContent='source: par'; return; }
-        var d = date && date.value ? date.value : '';
-        fetch('".h(url_for('/fx/quote'))."?currency='+encodeURIComponent(c)+'&date='+encodeURIComponent(d))
-          .then(r=>r.json()).then(function(j){
-            if (j && j.rate){ document.getElementById('fx').value=(+j.rate).toFixed(6); document.getElementById('fxsrc').textContent='source: '+(j.source||'auto'); }
-            else { document.getElementById('fxsrc').textContent='source: manual (no quote)'; }
-          }).catch(function(){ document.getElementById('fxsrc').textContent='source: manual (lookup failed)'; });
+      // Elements
+      var cur     = document.getElementById('curSel');
+      var date    = document.querySelector("input[name='order_date']");
+      var fxInput = document.getElementById('fx');
+      var fxSrcEl = document.getElementById('fxsrc');
+    
+      // API endpoint and target quote
+      var endpoint = "{$endpoint}";
+      var quote    = "BWP";
+    
+      function setFx(v, src){
+        if (!fxInput) return;
+        var n = Number(v);
+        fxInput.value = (isFinite(n) ? n : 0).toFixed(6);
+        if (fxSrcEl) fxSrcEl.textContent = "source: " + (src || "auto");
       }
-      if (cur)  cur.addEventListener('change', refresh);
-      if (date) date.addEventListener('change', refresh);
-      refresh();
-
+    
+      async function fetchFx(base, day){
+        if (!base || base === "BWP") { setFx(1.000000, "par"); return; }
+        // Preferred: /fx/quote?base=USD&quote=BWP&date=YYYY-MM-DD
+        try {
+          let res = await fetch(endpoint + "?base=" + encodeURIComponent(base)
+                                         + "&quote=" + encodeURIComponent(quote)
+                                         + "&date=" + encodeURIComponent(day||""));
+          if (res.ok) {
+            let j = await res.json();
+            if (j && j.rate) { setFx(j.rate, j.source || "auto"); return; }
+          }
+          // Fallback (legacy): /fx/quote?currency=USD&date=YYYY-MM-DD
+          res = await fetch(endpoint + "?currency=" + encodeURIComponent(base)
+                                     + "&date=" + encodeURIComponent(day||""));
+          if (res.ok) {
+            let j2 = await res.json();
+            if (j2 && j2.rate) { setFx(j2.rate, j2.source || "auto"); return; }
+          }
+          if (fxSrcEl) fxSrcEl.textContent = "source: manual (no quote)";
+        } catch (e) {
+          if (fxSrcEl) fxSrcEl.textContent = "source: manual (lookup failed)";
+        }
+      }
+    
+      function refresh(){
+        var base = (cur && cur.value ? cur.value : "").trim().toUpperCase();
+        var day  = date && date.value ? date.value : "";
+        fetchFx(base, day);
+      }
+    
+      if (cur)  { cur.addEventListener("change", refresh); cur.addEventListener("input", refresh); }
+      if (date) { date.addEventListener("change", refresh); }
+    
+      // Kick once after DOM is ready
+      setTimeout(refresh, 0);
+    
+      // Line add/remove
       window.addLine = function(){
-        var tb = document.getElementById('lines');
-        var tr = document.createElement('tr');
-        tr.innerHTML = ".$rowTplJsNew.";
+        var tb = document.getElementById("lines");
+        var tr = document.createElement("tr");
+        tr.innerHTML = /* row template is already injected above by PHP */ document.querySelector("#lines tr").innerHTML;
         tb.appendChild(tr);
         return false;
       };
       window.rmLine = function(btn){
-        var tr = btn.closest('tr');
-        var tb = document.getElementById('lines');
+        var tr = btn.closest("tr");
+        var tb = document.getElementById("lines");
         if (tb && tr && tb.rows.length > 1) tb.removeChild(tr);
         return false;
       };
     })();
-    </script>";
-    render('New PO', $body);
-    exit;
-  }
+    </script>
+    JS;
+
+  render('New PO', $body);
+  exit;
+}
 
   /* =========================
      SAVE: POST /po/save
@@ -252,19 +318,22 @@ declare(strict_types=1);
       $fx = (float)($_POST['fx'] ?? 1.0);
 
       if ($currency !== 'BWP') {
-        $src = 'manual';
-        if ($fx <= 0) {
-          $q = fx_get_rate($pdo, $order_date, $currency, 'BWP');
-          if ($q) { $fx = (float)$q['rate']; $src = $q['source']; }
+        $src = 'auto';
+        if ($fx <= 0 || abs($fx - 1.0) < 1e-9) {
+            $q = fx_get_rate($pdo, $order_date, $currency, 'BWP');
+            if (!$q) $q = fx_get_cached($pdo, $order_date, $currency, 'BWP');
+            if (!$q) $q = fx_get_manual_prev($pdo, $order_date, $currency, 'BWP');
+            if ($q) { $fx = (float)$q['rate']; $src = $q['source'] ?? 'auto'; }
+          }
+        
+          // Cache positive, non-par rates only
+          if ($fx > 0 && abs($fx - 1.0) > 1e-9) {
+            fx_cache_upsert($pdo, $order_date, $currency, 'BWP', (float)$fx, $src);
+            // If this differs from the cached/quoted value because the user typed it,
+            // keep a manual record as well (optional; harmless if you always call it):
+            fx_upsert_manual($pdo, $order_date, $currency, 'BWP', (float)$fx);
+          }
         }
-        if ($fx > 0) fx_cache_upsert($pdo, $order_date, $currency, 'BWP', (float)$fx, $src);
-        if ($fx <= 0) {
-          $q = fx_get_cached($pdo, $order_date, $currency, 'BWP');
-          if (!$q) $q = fx_get_manual_prev($pdo, $order_date, $currency, 'BWP');
-          if ($q) $fx = (float)$q['rate'];
-        }
-        if ($fx > 0) fx_upsert_manual($pdo, $order_date, $currency, 'BWP', (float)$fx);
-      }
 
       // Supplier upsert
       $supplier_id = null;
@@ -370,17 +439,37 @@ declare(strict_types=1);
 
     $tok = csrf_token();
 
+    // Build a compact header table for Edit PO
+    $headerTbl = table_open()
+      . "<tr>
+           <th><label for='po_number'>PO Number</label></th>
+           <td><input id='po_number' name='po_number' value='".h((string)$H['po_number'])."'></td>
+         </tr>"
+      . "<tr>
+           <th><label for='supplier'>Supplier (free text)</label></th>
+           <td><input id='supplier' name='supplier' value='".h((string)$H['supplier_name'])."'></td>
+         </tr>"
+      . "<tr>
+           <th><label for='order_date'>Order date</label></th>
+           <td><input id='order_date' type='date' name='order_date' value='".h($H['order_date'])."'></td>
+         </tr>"
+      . "<tr>
+           <th>Currency</th>
+           <td><input value='".h($H['currency'])."' disabled></td>
+         </tr>"
+      . "<tr>
+           <th>FX → BWP</th>
+           <td><input value='".number_format((float)$H['fx_rate_used'],6,'.','')."' disabled></td>
+         </tr>"
+      . "</table>";
+    
     $hdr = "<h1>Edit PO ".h((string)$H['po_number'])."</h1>
       <form method='post' action='".url_for("/po/update")."' id='poEdit'>
         ".csrf_field($tok)."
         <input type='hidden' name='id' value='".(int)$id."'>
-        <div class='row'>
-          <div class='col'><label>PO Number <input name='po_number' value='".h((string)$H['po_number'])."'></label></div>
-          <div class='col'><label>Supplier (free text) <input name='supplier' value='".h((string)$H['supplier_name'])."'></label></div>
-          <div class='col'><label>Order date <input type='date' name='order_date' value='".h($H['order_date'])."'></label></div>
-          <div class='col'><label>Currency <input value='".h($H['currency'])."' disabled></label></div>
-          <div class='col'><label>FX→BWP <input value='".number_format((float)$H['fx_rate_used'],6,'.','')."' disabled></label></div>
-        </div>";
+        <fieldset><legend>Header</legend>
+          {$headerTbl}
+        </fieldset>";
 
     $tbl = "<fieldset><legend>Lines</legend>
       ".table_open()."

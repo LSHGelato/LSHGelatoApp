@@ -3,6 +3,84 @@ declare(strict_types=1);
 
 const CHURN_BOWL_TARE_G = 540.0; // used to compute leftover on edit (stage 2)
 
+// ---- Finished Goods sync helpers (batches → finished_goods_txns)
+if (!function_exists('fg_ensure')) {
+  function fg_ensure(PDO $pdo, int $recipe_id, string $size): int {
+    $size = strtolower(trim($size));
+    $sel = $pdo->prepare("SELECT id FROM finished_goods WHERE recipe_id=? AND size=?");
+    $sel->execute([$recipe_id, $size]);
+    $id = (int)$sel->fetchColumn();
+    if ($id) return $id;
+
+    $ins = $pdo->prepare("INSERT INTO finished_goods (recipe_id, size, is_active) VALUES (?,?,1)");
+    $ins->execute([$recipe_id, $size]);
+    return (int)$pdo->lastInsertId();
+  }
+}
+
+if (!function_exists('fg_sync_txns_for_batch')) {
+  /**
+   * Rebuild FG 'production' txns for a batch from its PACKOUTS.
+   * Relies on: batch_packouts → package_types(size) → fg_sizes.size_code
+   * Notes:
+   * - Deletes any finished_goods_txns for (source_table='batches', source_id=batch_id) and recreates.
+   * - Inserts one 'production' row per size (quart/pint/single) with qty = units packed.
+   */
+  function fg_sync_txns_for_batch(PDO $pdo, int $batch_id): void {
+    // recipe_id + txn_date
+    $st = $pdo->prepare("
+      SELECT COALESCE(b.recipe_id, rv.recipe_id) AS recipe_id,
+             DATE(COALESCE(b.batch_date, b.created_at)) AS txn_date
+      FROM batches b
+      LEFT JOIN recipe_versions rv ON rv.id = b.recipe_version_id
+      WHERE b.id=?
+    ");
+    $st->execute([$batch_id]);
+    $h = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$h || (int)$h['recipe_id'] <= 0) return;
+
+    $recipe_id = (int)$h['recipe_id'];
+    $txn_date  = $h['txn_date'] ?: date('Y-m-d');
+    $uid       = (int)($_SESSION['user']['id'] ?? 0);
+
+    // Units by size based on packouts
+    $q = $pdo->prepare("
+      SELECT pt.size AS size_code, COALESCE(SUM(bp.unit_count),0) AS units
+      FROM batch_packouts bp
+      JOIN package_types pt ON pt.id = bp.package_type_id
+      WHERE bp.batch_id = ?
+      GROUP BY pt.size
+    ");
+    $q->execute([$batch_id]);
+    $rows = $q->fetchAll(PDO::FETCH_ASSOC);
+
+    // Reset prior FG txns from this batch
+    $pdo->prepare("DELETE FROM finished_goods_txns WHERE source_table='batches' AND source_id=?")
+        ->execute([$batch_id]);
+
+    if (!$rows) return;
+
+    $ins = $pdo->prepare("
+      INSERT INTO finished_goods_txns
+        (fg_id, txn_ts, txn_date, txn_type, qty, unit_cost_bwp, source_table, source_id, note, created_by)
+      VALUES
+        (?, NOW(), ?, 'production', ?, NULL, 'batches', ?, ?, ?)
+    ");
+
+    foreach ($rows as $r) {
+      $size = strtolower((string)$r['size_code']);
+      $units = (float)$r['units'];
+      if ($units <= 0 || $size === '' || $size === '0' || $size === null) continue;
+
+      // ensure fg row
+      $fg_id = fg_ensure($pdo, $recipe_id, $size);
+      $note  = "Batch #{$batch_id}";
+      $ins->execute([$fg_id, $txn_date, $units, $batch_id, $note, $uid]);
+    }
+  }
+}
+
+
 $router->get('/batches', function () {
   require_login();
   global $pdo;
@@ -590,6 +668,8 @@ $router->post('/batches/save', function() {
     ");
     $c->execute([$batch_id]); $cogs = (float)$c->fetchColumn();
     $pdo->prepare("UPDATE batches SET cogs_bwp=? WHERE id=?")->execute([$cogs, $batch_id]);
+    
+    fg_sync_txns_for_batch($pdo, $batch_id);
 
     $pdo->commit();
     render('Batch saved', "<p class='ok'>Batch #".(int)$batch_id." saved.</p><p><a href='".url_for("/batches/view?id=".$batch_id)."'>Open it</a></p>");
@@ -1021,6 +1101,8 @@ $router->post('/batches/update', function () {
       }
     }
 
+    fg_sync_txns_for_batch($pdo, $id);
+
     // Idempotent inventory reconciliation
     // First, zero out prior consumption rows for this batch (we’ll re-apply deltas below)
     // NOTE: Keeping Idempotent pattern — compare desired total with already-on-ledger and insert delta
@@ -1091,6 +1173,8 @@ $router->post('/batches/delete', function () {
     // Remove any inventory usage rows that this batch contributed.
     // We key strictly by the provenance fields, regardless of txn_type.
     $pdo->prepare("DELETE FROM inventory_txns WHERE source_table='batches' AND source_id=?")
+        ->execute([$id]);
+    $pdo->prepare("DELETE FROM finished_goods_txns WHERE source_table='batches' AND source_id=?")
         ->execute([$id]);
 
     // Child tables first (in case FKs exist)

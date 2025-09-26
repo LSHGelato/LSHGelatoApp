@@ -24,7 +24,9 @@ $router->get('/recipes', function () {
   $byRecipe = [];
   foreach ($allv as $v) { $byRecipe[(int)$v['recipe_id']][] = $v; }
 
-  $list = table_open() . "<tr><th>Name</th><th>Style</th><th>Versions</th><th>Actions</th></tr>";
+  $list = "<div class='table-scroll'>"
+        . table_open()
+        . "<tr><th>Name</th><th class='right'>Versions</th><th class='actions'>Actions</th></tr>";
   foreach ($rs as $r) {
     $rid = (int)$r['rid'];
     $links = '—';
@@ -42,14 +44,14 @@ $router->get('/recipes', function () {
            <svg class='icon'><use href='#i-new'></use></svg><span class='sr-only'>New version</span>
          </a>"
       : "";
+    $styleCap = ucfirst((string)$r['style']); $nameWithStyle = trim((string)$r['name'].' '.$styleCap);
     $list .= "<tr>
-      <td>".h($r['name'])."</td>
-      <td>".h($r['style'])."</td>
+      <td>".h($nameWithStyle)."</td>
       <td>{$links}</td>
-      <td>{$newv}</td>
+      <td class='actions'><span class='icon-row'>{$newv}</span></td>
     </tr>";
   }
-  $list .= "</table>";
+  $list .= "</table></div>";
 
   // Create Recipe + Version (now includes package-weight fields)
   $form = "";
@@ -267,11 +269,16 @@ $router->get('/recipes/view', function () {
 
   // Version + recipe header
   $st = $pdo->prepare("
-    SELECT rv.*, r.name AS recipe_name
+    SELECT
+      rv.id, rv.version_no, rv.version_label,
+      rv.default_yield_g, rv.alt_resolution,
+      rv.quart_est_g, rv.pint_est_g, rv.single_est_g,
+      r.name AS recipe_name, r.style AS recipe_style
     FROM recipe_versions rv
     JOIN recipes r ON r.id = rv.recipe_id
-    WHERE rv.id=?
+    WHERE rv.id = ?
   ");
+
   $st->execute([$rv_id]); $v = $st->fetch();
   if (!$v) { http_response_code(404); render('Recipe','<p class="err">Not found</p>'); return; }
 
@@ -307,11 +314,13 @@ $router->get('/recipes/view', function () {
   foreach ($rows as $r) { $total_cost += (float)$r['qty'] * (float)$r['wac']; }
 
   // Header
-  $head = "<div class='row' style='align-items:center;justify-content:space-between'>
-    <div>
-      <h1 style='margin:0'>".h($v['recipe_name'])." — v".(int)$v['version_no']
-        .( ($v['version_label']??'')!=='' ? " — ".h($v['version_label']) : "" )
-      ."</h1>
+      $styleCap = ucfirst((string)($v['recipe_style'] ?? ''));
+      $titleName = trim(((string)$v['recipe_name']).' '.$styleCap);
+      $hdr = "<div class='row' style='align-items:center;justify-content:space-between'>
+        <div>
+          <h1 style='margin:0'>".h($titleName)." — v".(int)$v['version_no'];
+      if ((string)$v['version_label'] !== '') $hdr .= " — ".h($v['version_label']);
+      $hdr .= "</h1>
       <p class='small' style='margin:.25rem 0 0'>
         Default yield: ".number_format((float)$v['default_yield_g'],3)." g
         • Alt: ".h($v['alt_resolution'])."
@@ -330,7 +339,7 @@ $router->get('/recipes/view', function () {
   $tbl = "<h2>Ingredients</h2>"
     . table_open()
     . "<tr>
-      <th>Group</th><th class='left'>Ingredient</th><th class='right'>Qty</th><th>Unit</th>
+      <th>Group</th><th class='left'>Ingredient</th><th class='right'>Qty (g)</th>
       <th>Primary</th><th class='right'>Cost (BWP)</th><th class='left'>Step notes</th>
     </tr>";
   foreach ($rows as $r) {
@@ -338,14 +347,13 @@ $router->get('/recipes/view', function () {
     $tbl .= "<tr>
       <td class='center'>".(int)$r['cg']."</td>
       <td class='left'>".h($r['ingredient_name'])."</td>
-      <td class='right'>".number_format((float)$r['qty'],3)."</td>
-      <td>".h($r['unit_kind'])."</td>
+      <td class='right'>".number_format((float)$r['qty'],3)." g</td>
       <td class='center'>".((int)$r['is_primary']?'✔':'')."</td>
       <td class='right'>".number_format($ext,4)."</td>
       <td class='left'>".h((string)$r['step_notes'])."</td>
     </tr>";
   }
-  $tbl .= "<tr><td colspan='5' class='right'><strong>Total</strong></td>
+  $tbl .= "<tr><td colspan='4' class='right'><strong>Total</strong></td>
               <td class='right'><strong>".number_format($total_cost,2)."</strong></td>
               <td></td></tr></table>";
 
@@ -359,7 +367,7 @@ $router->get('/recipes/view', function () {
     $steps_html .= "<p class='muted'>No steps added yet.</p>";
   }
 
-  render('Recipe View', $head.$tbl.$steps_html);
+  render('Recipe View', $hdr.$tbl.$steps_html);
 });
 
 
@@ -371,7 +379,7 @@ $router->get('/recipes/items', function() {
   $rv_id = (int)($_GET['rv_id'] ?? 0);
   if ($rv_id<=0) { http_response_code(400); exit('Bad recipe version id'); }
 
-  $rv = $pdo->prepare("SELECT rv.*, r.name AS recipe_name FROM recipe_versions rv JOIN recipes r ON r.id=rv.recipe_id WHERE rv.id=?");
+  $rv = $pdo->prepare("SELECT rv.*, r.name AS recipe_name, r.style AS recipe_style FROM recipe_versions rv JOIN recipes r ON r.id=rv.recipe_id WHERE rv.id=?");
   $rv->execute([$rv_id]); $version = $rv->fetch();
   if (!$version) { http_response_code(404); exit('No such version'); }
 
@@ -383,9 +391,9 @@ $router->get('/recipes/items', function() {
                           ORDER BY ri.choice_group, ri.sort_order, i.name");
   $items->execute([$rv_id]); $rows = $items->fetchAll();
 
-  $tbl = table_open() . "<tr>
-      <th>Group</th><th>Ingredient</th><th>Qty</th><th>Unit</th>
-      <th>Primary</th><th>Cost (BWP)</th><th>Step notes</th><th>Actions</th>
+    $tbl = table_open() . "<tr>
+      <th>Group</th><th>Ingredient</th><th>Qty (g)</th>
+      <th>Primary</th><th>Cost (BWP)</th><th>Step notes</th><th class='actions'>Actions</th>
     </tr>";
     
   $total_cost = 0.0;
@@ -430,17 +438,16 @@ $router->get('/recipes/items', function() {
         </button>
       </form>";
     
-    $actionsHtml = "<span class='nowrap'>{$mvForm}{$editLink}{$delForm}</span>";
+    $actionsHtml = "<span class='icon-row'>{$mvForm}{$editLink}{$delForm}</span>";
 
     $tbl .= "<tr>
       <td>".(int)$r['choice_group']."</td>
       <td>".h($r['name'])."</td>
-      <td>".number_format($qty,3)."</td>
-      <td>".h($r['unit_kind'])."</td>
+      <td>".number_format($qty,3)." g</td>
       <td>".((int)$r['is_primary'] ? '✔' : '')."</td>
       <td class='right' title='@ ".number_format($per,4)." per ".h($r['unit_kind'])."'>".number_format($cost,2)."</td>
       <td>".h((string)$r['step_notes'])."</td>
-      <td class='nowrap'>{$actionsHtml}</td>
+      <td class='actions'>{$actionsHtml}</td>
     </tr>";
   }
   $tbl .= "</table>";
@@ -511,11 +518,13 @@ $router->get('/recipes/items', function() {
       </form>";
   }
 
-  $hdr = "<div class='row' style='align-items:center;justify-content:space-between'>
-            <div>
-              <h1 style='margin:0'>".h($version['recipe_name'])." — v".(int)$version['version_no']
-                .( ($version['version_label']??'')!=='' ? " — ".h($version['version_label']) : "" )
-              ."</h1>
+      $styleCap = ucfirst((string)($version['recipe_style'] ?? ''));
+      $titleName = trim(((string)$version['recipe_name']).' '.$styleCap);
+      $hdr = "<div class='row' style='align-items:center;justify-content:space-between'>
+        <div>
+          <h1 style='margin:0'>".h($titleName)." — v".(int)$version['version_no'];
+      if ((string)$version['version_label'] !== '') $hdr .= " — ".h($version['version_label']);
+      $hdr .= "</h1>
               <p class='small' style='margin-top:.25rem'>
                 Default yield: ".number_format((float)$version['default_yield_g'],3)." g
                 • Alt: ".h($version['alt_resolution'])."
@@ -531,44 +540,70 @@ $router->get('/recipes/items', function() {
             <div>{$primary_btn}{$base_btn}{$batch_btn}</div>
           </div>";
 
-  // ---------- Add ingredient (reordered; unit locked to g; default primary=yes) ----------
-  $ing = $pdo->query("SELECT id,name,unit_kind FROM ingredients WHERE is_active=1 ORDER BY name")->fetchAll();
-  $opt = ""; foreach ($ing as $i) { $opt .= "<option value='".(int)$i['id']."'>".h($i['name'])." (".h($i['unit_kind']).")</option>"; }
-  $tok = csrf_token();
-  $form = "<h3>Add ingredient to version</h3>
-    <form method='post' action='".url_for("/recipes/items/add")."' class='row' style='align-items:flex-end; gap:.75rem'>
-      ".csrf_field($tok)."
-      <input type='hidden' name='rv_id' value='".(int)$rv_id."'>
-      <div class='col' style='max-width:9rem'><label>Choice group <input name='choice_group' type='number' value='0'></label></div>
-      <div class='col' style='flex:2'><label>Ingredient <select name='ingredient_id'>{$opt}</select></label></div>
-      <div class='col'><label>Qty <input type='number' name='qty' step='0.001' required></label></div>
-      <div class='col' style='max-width:7rem'>
-        <label>Unit
-          <input value='g' disabled>
-          <input type='hidden' name='unit_kind' value='g'>
-        </label>
-      </div>
-      <div class='col' style='max-width:9rem'><label>Primary?
-        <select name='is_primary'><option value='1' selected>Yes</option><option value='0'>No</option></select></label></div>
-      <div class='col' style='flex:2'><label>Step notes <input name='step_notes'></label></div>
-      <button>Add item</button>
-    </form>";
+// ---------- Add ingredient (table-ized; grams-only; default primary=yes) ----------
+$ing = $pdo->query("SELECT id,name,unit_kind FROM ingredients WHERE is_active=1 ORDER BY name")->fetchAll();
+$opt = "";
+foreach ($ing as $i) {
+  $opt .= "<option value='".(int)$i['id']."'>".h($i['name'])." (".h($i['unit_kind']).")</option>";
+}
+$tok = csrf_token();
+
+$form = "<h3>Add ingredient to version</h3>
+  <form method='post' action='".url_for("/recipes/items/add")."'>
+    ".csrf_field($tok)."
+    <input type='hidden' name='rv_id' value='".(int)$rv_id."'>
+    ".table_open()."
+      <tr>
+        <th>Group</th>
+        <th class='left'>Ingredient</th>
+        <th class='right'>Qty (g)</th>
+        <th>Primary</th>
+        <th class='left'>Step notes</th>
+        <th>Action</th>
+      </tr>
+      <tr>
+        <td class='center' style='width:6rem'>
+          <input name='choice_group' type='number' value='0' style='width:5rem'>
+        </td>
+        <td class='left'>
+          <select name='ingredient_id' required style='min-width:16rem'>{$opt}</select>
+        </td>
+        <td class='right' style='white-space:nowrap'>
+          <input name='qty' type='number' step='0.001' required style='width:8rem'>
+        </td>
+        <td class='center' style='width:7rem'>
+          <select name='is_primary'>
+            <option value='1' selected>Yes</option>
+            <option value='0'>No</option>
+          </select>
+        </td>
+        <td class='left'>
+          <input name='step_notes' placeholder='optional' style='width:100%'>
+        </td>
+        <td class='center' style='width:8rem'>
+          <button>Add item</button>
+        </td>
+      </tr>
+    </table>
+  </form>";
 
   // ---------- Clone ingredients from another version ----------
   $rv_opts_ing = $pdo->query("
-    SELECT rv.id AS rv_id, r.name, rv.version_no, rv.version_label
+    SELECT rv.id AS rv_id, r.name, r.style, rv.version_no, rv.version_label
     FROM recipe_versions rv
     JOIN recipes r ON r.id = rv.recipe_id
     WHERE rv.id <> ".(int)$rv_id."
-    ORDER BY r.name, rv.version_no DESC
+    ORDER BY r.name, r.style, rv.version_no DESC
     LIMIT 200
   ")->fetchAll();
   $clone_ing_form = "";
   if ($rv_opts_ing) {
     $o = "";
     foreach ($rv_opts_ing as $vrow) {
-      $label = ($vrow['version_label'] ?? '') !== '' ? ' — '.h($vrow['version_label']) : '';
-      $o .= "<option value='".(int)$vrow['rv_id']."'>".h($vrow['name'])." v".(int)$vrow['version_no'].$label."</option>";
+      $label    = ($vrow['version_label'] ?? '') !== '' ? ' — '.h($vrow['version_label']) : '';
+      $styleCap = ucfirst((string)$vrow['style']);
+      $nameWithStyle = trim((string)$vrow['name'].' '.$styleCap);
+      $o .= "<option value='".(int)$vrow['rv_id']."'>".h($nameWithStyle)." v".(int)$vrow['version_no'].$label."</option>";
     }
     $tok_clone_ing = csrf_token();
     $clone_ing_form = "<h4>Clone ingredients from another version</h4>
@@ -620,12 +655,12 @@ $router->get('/recipes/items', function() {
           </button>
         </form>";
 
-      $stepActionsHtml = "<span class='nowrap'>{$moveForm}{$actions}</span>";
+      $stepActionsHtml = "<span class='icon-row'>{$moveForm}{$actions}</span>";
 
       $steps_html .= "<tr>
         <td class='center' style='width:5rem'>".(int)$s['step_no']."</td>
         <td class='left'>".h($s['instruction'])."</td>
-        <td class='center' style='white-space:nowrap;width:6rem'>{$stepActionsHtml}</td>
+        <td class='center actions'>{$stepActionsHtml}</td>
       </tr>";
     }
     $steps_html .= "</table>";
@@ -680,19 +715,21 @@ $router->get('/recipes/items', function() {
 
   // ---------- Clone steps from another version (RESTORED) ----------
   $rv_opts = $pdo->query("
-    SELECT rv.id AS rv_id, r.name, rv.version_no, rv.version_label
+    SELECT rv.id AS rv_id, r.name, r.style, rv.version_no, rv.version_label
     FROM recipe_versions rv
     JOIN recipes r ON r.id = rv.recipe_id
     WHERE rv.id <> ".(int)$rv_id."
-    ORDER BY r.name, rv.version_no DESC
+    ORDER BY r.name, r.style, rv.version_no DESC
     LIMIT 200
   ")->fetchAll();
 
   if ($rv_opts) {
     $o = "";
     foreach ($rv_opts as $vrow) {
-      $label = ($vrow['version_label'] ?? '') !== '' ? ' — '.h($vrow['version_label']) : '';
-      $o .= "<option value='".(int)$vrow['rv_id']."'>".h($vrow['name'])." v".(int)$vrow['version_no'].$label."</option>";
+      $label    = ($vrow['version_label'] ?? '') !== '' ? ' — '.h($vrow['version_label']) : '';
+      $styleCap = ucfirst((string)$vrow['style']);
+      $nameWithStyle = trim((string)$vrow['name'].' '.$styleCap);
+      $o .= "<option value='".(int)$vrow['rv_id']."'>".h($nameWithStyle)." v".(int)$vrow['version_no'].$label."</option>";
     }
     $tok_clone = csrf_token();
     $steps_form .= "<h4>Clone steps from another version</h4>

@@ -1,0 +1,2 @@
+[18-Sep-2025 04:38:38 America/Chicago] PHP Parse error:  syntax error, unexpected token "*", expecting end of file in ./routes/admin_tools.php on line 5
+[18-Sep-2025 08:26:34 America/Chicago] PHP Parse error:  syntax error, unexpected identifier "href" in ./app/ui.php on line 32

@@ -5,6 +5,11 @@ $env = file_exists(__DIR__.'/app/env.local.php')
   ? require __DIR__.'/app/env.local.php'
   : require __DIR__.'/app/env.example.php';
 
+// e.g., in index.php (once, near bootstrap)
+ini_set('display_errors', '0');
+ini_set('log_errors', '1');
+ini_set('error_log', __DIR__ . '/var/php-error.log'); // ensure var/ writable
+
 require_once __DIR__ . '/app/db.php';
 require_once __DIR__ . '/app/auth.php';
 require_once __DIR__ . '/app/csrf.php';
@@ -32,5 +37,7 @@ require __DIR__ . '/routes/batches.php';
 require __DIR__ . '/routes/inventory.php';
 require __DIR__ . '/routes/admin_tools.php';
 require __DIR__ . '/routes/enrich.php';
+require_once __DIR__ . '/routes/fg.php';
+require_once __DIR__ . '/routes/orders.php';
 
 $router->dispatch($_SERVER['REQUEST_METHOD'] ?? 'GET', current_path());
