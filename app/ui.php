@@ -139,19 +139,19 @@ function table_close(): string {
 function render(string $title, string $body): void {
   // nav
   $nav = "<a href='".url_for("/")."'>Home</a>
-          <a href='".url_for("/health")."'>Health</a>
-          <a href='".url_for("/ingredients")."'>Ingredients</a>
-          <a href='".url_for("/po")."'>PO</a>
-          <a href='".url_for("/recipes")."'>Recipes</a>
-          <a href='".url_for("/batches")."'>Batches</a>
-          <a href='".url_for('/orders')."'>Orders</a>
-          <a href='".url_for('/fg')."'>Finished</a>
           ";
 
   if (!empty($_SESSION['user'])) {
     $role = (string)($_SESSION['user']['role'] ?? '');
     $nav .= " <span class='badge'>".h($role)."</span>";
     if ($role === 'admin') {
+      $nav .= " <a href='".url_for("/health")."'>Health</a>";
+      $nav .= " <a href='".url_for("/ingredients")."'>Ingredients</a>";
+      $nav .= " <a href='".url_for("/po")."'>PO</a>";
+      $nav .= " <a href='".url_for("/recipes")."'>Recipes</a>";
+      $nav .= " <a href='".url_for("/batches")."'>Batches</a>";
+      $nav .= " <a href='".url_for('/orders')."'>Orders</a>";
+      $nav .= " <a href='".url_for('/fg')."'>Finished</a>";
       if (is_readable(__DIR__ . '/enrichment.php')) {
         $nav .= " <a href='".url_for("/admin/enrich")."'>Enrich</a>";
       }

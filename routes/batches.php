@@ -7,11 +7,13 @@ const CHURN_BOWL_TARE_G = 540.0; // used to compute leftover on edit (stage 2)
 if (!function_exists('fg_ensure')) {
   function fg_ensure(PDO $pdo, int $recipe_id, string $size): int {
     $size = strtolower(trim($size));
+    // If your column is named `size` instead of `size_code`, swap the name below.
     $sel = $pdo->prepare("SELECT id FROM finished_goods WHERE recipe_id=? AND size=?");
     $sel->execute([$recipe_id, $size]);
     $id = (int)$sel->fetchColumn();
     if ($id) return $id;
 
+    // If your column is `size` instead of `size_code`, swap the name below.
     $ins = $pdo->prepare("INSERT INTO finished_goods (recipe_id, size, is_active) VALUES (?,?,1)");
     $ins->execute([$recipe_id, $size]);
     return (int)$pdo->lastInsertId();
@@ -27,13 +29,14 @@ if (!function_exists('fg_sync_txns_for_batch')) {
    * - Inserts one 'production' row per size (quart/pint/single) with qty = units packed.
    */
   function fg_sync_txns_for_batch(PDO $pdo, int $batch_id): void {
-    // recipe_id + txn_date
+    // Use the *recipe* id (not recipe_version_id) for FG linkage
     $st = $pdo->prepare("
-      SELECT COALESCE(b.recipe_id, rv.recipe_id) AS recipe_id,
-             DATE(COALESCE(b.batch_date, b.created_at)) AS txn_date
+      SELECT r.id AS recipe_id,
+             DATE(COALESCE(b.batch_date, b.churn_start_dt)) AS txn_date
       FROM batches b
-      LEFT JOIN recipe_versions rv ON rv.id = b.recipe_version_id
-      WHERE b.id=?
+      JOIN recipe_versions rv ON rv.id = b.recipe_version_id
+      JOIN recipes r          ON r.id = rv.recipe_id
+      WHERE b.id = ?
     ");
     $st->execute([$batch_id]);
     $h = $st->fetch(PDO::FETCH_ASSOC);
@@ -45,11 +48,11 @@ if (!function_exists('fg_sync_txns_for_batch')) {
 
     // Units by size based on packouts
     $q = $pdo->prepare("
-      SELECT pt.size AS size_code, COALESCE(SUM(bp.unit_count),0) AS units
+      SELECT pt.size_code AS size_code, COALESCE(SUM(bp.unit_count),0) AS units
       FROM batch_packouts bp
       JOIN package_types pt ON pt.id = bp.package_type_id
       WHERE bp.batch_id = ?
-      GROUP BY pt.size
+      GROUP BY pt.size_code
     ");
     $q->execute([$batch_id]);
     $rows = $q->fetchAll(PDO::FETCH_ASSOC);
@@ -62,20 +65,20 @@ if (!function_exists('fg_sync_txns_for_batch')) {
 
     $ins = $pdo->prepare("
       INSERT INTO finished_goods_txns
-        (fg_id, txn_ts, txn_date, txn_type, qty, unit_cost_bwp, source_table, source_id, note, created_by)
+        (txn_ts, txn_date, txn_type, recipe_id, size_code, qty, unit_price_bwp, source_table, source_id, note, created_by)
       VALUES
-        (?, NOW(), ?, 'production', ?, NULL, 'batches', ?, ?, ?)
+        (NOW(), ?, 'produce', ?, ?, ?, NULL, 'batches', ?, ?, ?)
     ");
 
     foreach ($rows as $r) {
-      $size = strtolower((string)$r['size_code']);
+      $size = strtolower((string)$r['size_code']);  // e.g., 'quart' | 'pint' | 'single'
       $units = (float)$r['units'];
       if ($units <= 0 || $size === '' || $size === '0' || $size === null) continue;
 
-      // ensure fg row
-      $fg_id = fg_ensure($pdo, $recipe_id, $size);
-      $note  = "Batch #{$batch_id}";
-      $ins->execute([$fg_id, $txn_date, $units, $batch_id, $note, $uid]);
+      // Ensure FG master exists for (recipe,size) even though txns table has no FG FK
+      fg_ensure($pdo, $recipe_id, $size);
+      $note = "Batch #{$batch_id} — {$size}";
+      $ins->execute([$txn_date, $recipe_id, $size, $units, $batch_id, $note, $uid]);
     }
   }
 }
@@ -627,7 +630,7 @@ $router->post('/batches/save', function() {
       }
     }
 
-    // Idempotent inventory deductions (txn_type = 'consumption')
+    // Idempotent inventory deductions (txn_type = 'usage')
     if ($deduct && !empty($totalsByIng)) {
       $uMap = [];
       $stI = $pdo->prepare("SELECT id, unit_kind FROM ingredients WHERE id IN (".implode(',', array_fill(0,count($totalsByIng),'?')).")");
@@ -648,12 +651,12 @@ $router->post('/batches/save', function() {
         $delta = $wantNeg - $have;
         if (abs($delta) < 1e-9) continue;
 
-        $insTxn = $pdo->prepare("
-          INSERT INTO inventory_txns
-            (ingredient_id, txn_ts, txn_date, txn_type, qty, unit_kind, unit_cost_bwp,
-             source_table, source_id, note, created_by)
-          VALUES (?, NOW(), ?, 'consumption', ?, ?, 0, 'batches', ?, ?, ?)
-        ");
+    $ins = $pdo->prepare("
+      INSERT INTO finished_goods_txns
+        (txn_ts, txn_date, txn_type, qty, unit_price_bwp, source_table, source_id, note, created_by)
+      VALUES
+        (NOW(), ?, 'produce', ?, NULL, 'batches', ?, ?, ?)
+    ");
         $note = "Batch #$batch_id usage";
         $insTxn->execute([$iid, $txn_date, $delta, $uMap[$iid] ?? 'g', $batch_id, $note, (int)($_SESSION['user']['id'] ?? 0)]);
       }
@@ -759,6 +762,20 @@ $router->get('/batches/edit', function () {
   foreach ($pack as $p) $packMap[(int)$p['package_type_id']] = (int)$p['unit_count'];
 
   $tok = csrf_token();
+
+  // Prepare a standalone Delete button (we’ll render it *outside* the edit form)
+  $deleteForm = '';
+  if (role_is('admin')) {
+    $tokDel = csrf_token();
+    $deleteForm = "
+      <form method='post' action='".url_for("/batches/delete")."' 
+            onsubmit='return confirm(\"Delete this batch and undo its inventory deductions? This cannot be undone.\")'
+            style='margin:.75rem 0'>
+        ".csrf_field($tokDel)."
+        <input type='hidden' name='id' value='".(int)$B['id']."'>
+        <button class='danger'>Delete batch</button>
+      </form>";
+  }
   
   $hdr = "<h1>Edit Batch #".(int)$B['id']." — ".h($B['recipe_name'])." v".(int)$B['version_no']."</h1>
   <form method='post' action='".url_for("/batches/update")."' id='batchEdit'>
@@ -815,21 +832,6 @@ $router->get('/batches/edit', function () {
                <input type='number' min='0' step='1' name='pack[".(int)$p['id']."]' value='{$val}'>
              </label><div class='small muted'>{$hint}</div></div>";
     }
-
-    // Delete Batch button //
-    $tok = csrf_token();
-    
-    if (role_is('admin')) {
-      $hdr .= "
-        <form method='post' action='".url_for("/batches/delete")."' 
-              onsubmit='return confirm(\"Delete this batch and undo its inventory deductions? This cannot be undone.\")'
-              style='margin: .5rem 0'>
-          ".csrf_field($tok)."
-          <input type='hidden' name='id' value='".(int)$B['id']."'>
-          <button class='danger'>Delete batch</button>
-        </form>";
-    }
-
 
   $hdr .= "</div>
 
@@ -898,7 +900,7 @@ $router->get('/batches/edit', function () {
 
            <p class='small muted'>Adjust measured values and alternates as needed. Saving will reconcile inventory and COGS.</p>
 
-           <button>Save changes</button>
+           <button type='submit'>Save changes</button>
   </form>
 
   <script>
@@ -960,7 +962,8 @@ $router->get('/batches/edit', function () {
   })();
   </script>";
 
-  render('Edit Batch', $hdr.$tbl);
+  // Render edit form + (separate) delete form below it
+  render('Edit Batch', $hdr.$tbl.$deleteForm);    
 });
 
 $router->post('/batches/update', function () {
@@ -1128,9 +1131,9 @@ $router->post('/batches/update', function () {
 
         $insTxn = $pdo->prepare("
           INSERT INTO inventory_txns
-            (ingredient_id, txn_ts, txn_date, txn_type, qty, unit_kind, unit_cost_bwp,
+            (ingredient_id, txn_ts, txn_date, txn_type, qty, unit_kind, unit_price_bwp,
              source_table, source_id, note, created_by)
-          VALUES (?, NOW(), ?, 'consumption', ?, ?, 0, 'batches', ?, ?, ?)
+          VALUES (?, NOW(), ?, 'usage', ?, ?, 0, 'batches', ?, ?, ?)
         ");
         $note = "Batch #$id usage (edit)";
         $insTxn->execute([$iid, $txn_date, $delta, $uMap[$iid] ?? 'g', $id, $note, (int)($_SESSION['user']['id'] ?? 0)]);

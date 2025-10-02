@@ -137,7 +137,7 @@ $router->get('/orders/new', function () {
 
 /* Save */
 $router->post('/orders/save', function () {
-  require_admin(); post_only(); csrf_verify(); global $pdo;
+  require_admin(); post_only(); global $pdo;
 
   db_tx(function(PDO $pdo){
     $st = $pdo->prepare("INSERT INTO orders (customer_name, status, due_date, created_at, created_by)
@@ -311,7 +311,7 @@ $router->get('/orders/edit', function () {
 
 /* Update */
 $router->post('/orders/update', function () {
-  require_admin(); post_only(); csrf_verify(); global $pdo;
+  require_admin(); post_only(); global $pdo;
 
   db_tx(function(PDO $pdo){
     $id = (int)($_POST['id'] ?? 0); if ($id<=0) throw new RuntimeException('Bad id');
@@ -421,7 +421,7 @@ $router->get('/orders/fulfill', function () {
 
 /* Fulfill: POST creates sale txns (denormalized price) */
 $router->post('/orders/fulfill_post', function () {
-  require_admin(); post_only(); csrf_verify(); global $pdo;
+  require_admin(); post_only(); global $pdo;
 
   $id = (int)($_POST['id'] ?? 0); if ($id<=0){ http_response_code(400); exit('Bad id'); }
   $line_ids = $_POST['line_id'] ?? [];

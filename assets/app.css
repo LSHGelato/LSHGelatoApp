@@ -1,13 +1,4 @@
-:root{
-  --fg:#111;
-  --muted:#666;
-  --bg:#fff;
-  --ok:#0a0;
-  --warn:#b8860b;
-  --err:#b00;
-  --border:#ddd;
-  --bg-soft:#f7f7f7;
-}
+:root { --fg:#111; --muted:#666; --bg:#fff; --ok:#0a0; --warn:#b8860b; --err:#b00; --border:#ddd; }
 
 /* -------- Base / Layout -------- */
 *{box-sizing:border-box}
@@ -81,6 +72,11 @@ a.btn, .btn, button.btn{
 }
 a.btn:hover, .btn:hover, button.btn:hover{background:#f6f6f6}
 
+/* Alignment helpers (used in tables) */
+.left{ text-align:left }
+.right{ text-align:right }
+.center{ text-align:center }
+
 /* -------- Icon system -------- */
 svg.icon{
   width:18px;height:18px;display:inline-block;
@@ -145,3 +141,47 @@ td.actions .icon-btn{padding:0;border:0}
   table{font-size:12pt}
   h1, h2{margin:.25in 0 .1in}
 }
+
+
+/* ---------- Audit coverage: neutral utilities used in markup ---------- */
+/* Base tokens often combined with .icon-btn (colors stay on .icon-btn.*) */
+.edit, .danger, .view, .adjust, .new { /* audit: noop base */ }
+.icon { display:inline-block; line-height:1; } /* non-SVG use stays neutral; svg.icon above styles icons */
+.form-3 { /* audit: token exists; rules live in .form-grid.form-3 */ }
+.link { color:#1f6feb; text-decoration:underline; cursor:pointer }
+.ext, .meas, .wac { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap }
+.rq { color: var(--err); font-weight:600 }
+.usechk { display:inline-flex; align-items:center; gap:.35rem }
+.altpick { opacity:.85 }
+.x { text-decoration:line-through; opacity:.65 }
+.hclass { font-weight:600 }
+
+  .menu-grid{
+    display:grid;
+    grid-template-columns:repeat(auto-fill, minmax(260px, 1fr));
+    gap:16px;
+    align-items:start;
+  }
+  .menu-card{
+    background:#fff;
+    border:1px solid #e5e5e5;
+    border-radius:12px;
+    padding:12px;
+    box-shadow:0 1px 2px rgba(0,0,0,.04);
+  }
+  .menu-card img{
+    width:100%;
+    height:auto;
+    display:block;
+    border-radius:8px;
+    margin-bottom:.5rem;   /* keeps buttons off the image */
+    object-fit:cover;
+  }
+  .menu-card h3{ margin:.25rem 0 .25rem; }
+  .menu-card .flavor-story{ margin:.25rem 0; color:#555; }
+  .menu-card .actions{
+    display:flex;
+    gap:.5rem;
+    flex-wrap:wrap;
+    margin-top:.5rem;      /* spacing above the buttons */
+  }

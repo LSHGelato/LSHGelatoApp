@@ -37,7 +37,9 @@ require __DIR__ . '/routes/batches.php';
 require __DIR__ . '/routes/inventory.php';
 require __DIR__ . '/routes/admin_tools.php';
 require __DIR__ . '/routes/enrich.php';
-require_once __DIR__ . '/routes/fg.php';
-require_once __DIR__ . '/routes/orders.php';
+require __DIR__ . '/routes/fg.php';
+require __DIR__ . '/routes/orders.php';
+require __DIR__ . '/routes/public_shop.php';
+
 
 $router->dispatch($_SERVER['REQUEST_METHOD'] ?? 'GET', current_path());

@@ -19,3 +19,5 @@ Thumbs.db
 # Logs & cache
 *.log
 cache/
+
+/config/mail.local.php
